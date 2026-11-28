@@ -183,6 +183,7 @@ func RegisterRemoteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/remote/relogin", auth(reloginRemote))
 	mux.HandleFunc("PUT /admin/remote/settings", auth(saveRemoteSettings))
 	mux.HandleFunc("GET /admin/remote/qr.svg", auth(remoteQR))
+	mux.HandleFunc("POST /admin/remote/tailscale/setup", auth(tailscaleSetup))
 }
 
 func currentRemote() remoteAccess {

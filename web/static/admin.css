@@ -643,3 +643,8 @@ dialog { color: var(--text); }
 .invite-msg { white-space: pre-wrap; word-break: break-word; font: 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 8px 0; max-height: 260px; overflow: auto; }
 .invite-code { font-size: 20px !important; letter-spacing: 2px; font-weight: 700; }
+.ts-steps { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
+.ts-steps li { display: flex; gap: 8px; align-items: flex-start; }
+.ts-steps li span { display: flex; flex-direction: column; }
+.ts-steps li.ok .i { color: var(--ok, #1f8a5b); }
+.ts-steps li.err .i { color: var(--danger, #d33); }

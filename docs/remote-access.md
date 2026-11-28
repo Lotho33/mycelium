@@ -223,7 +223,7 @@ Consequences, checked against the current code:
 | `remote_hostname` | `MYCELIUM_REMOTE_HOSTNAME` | `mycelium` | Requested machine name |
 | `remote_control_url` | `MYCELIUM_REMOTE_CONTROL_URL` | `""` | Headscale URL; empty = Tailscale |
 | — | `MYCELIUM_REMOTE_AUTHKEY` (or `TS_AUTHKEY`) | — | Headless login with a pre-auth key, skips `needs_login` |
-| `remote_tailscale_api_token` | `MYCELIUM_REMOTE_API_TOKEN` | `""` | Tailscale API access token: lets the server share its own node for each household invite. Never returned to the dashboard |
+| `remote_tailscale_api_token` | `MYCELIUM_REMOTE_API_TOKEN` | `""` | Tailscale API access token: setup after login and household invites (below). Never returned to the dashboard |
 
 The node state lives in `data/tailscale/` (mode `0700`, already inside the
 data volume). The settings go through the allowlist of `Settings.Save`.
@@ -376,6 +376,24 @@ State kept elsewhere (e.g. `./tailscale`): copy it first, with the container
 stopped: `cp -a tailscale/. data/tailscale/ && chown -R 10001:10001
 data/tailscale`, then restart mycelium. Without any old state the node asks
 for a new login like a fresh install.
+
+## Finishing the setup with an API token
+
+Right after the login the card offers to paste a Tailscale API access token
+(Settings → Keys). With it the server runs, each one a switch on by default
+that an expert can turn off:
+
+- this node's key expiry off (`POST /device/{nodeId}/key`), so remote
+  access doesn't stop after the tailnet's key expiry;
+- MagicDNS on (`POST /tailnet/-/dns/preferences`), when it is off;
+- HTTPS certificates on (`PATCH /tailnet/-/settings`, `httpsEnabled`), when
+  off — tailnet-wide, and the names show up in Certificate Transparency.
+
+Each step reports its own outcome; a failure doesn't stop the others. The
+same token later creates the invites' share links. Access tokens expire (1
+to 90 days, chosen at creation) and can't renew themselves; OAuth clients
+don't expire but can't create device invites. What the setup did stays; only
+new invites need a valid token (or a share link pasted by hand).
 
 ## Household invites
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -136,4 +137,81 @@ func tsCreateShare(ctx context.Context, token, nodeID string) (id, link string, 
 // tsDeleteShare deletes a share invite: it can't be accepted any more.
 func tsDeleteShare(ctx context.Context, token, id string) error {
 	return tsAPIDo(ctx, token, http.MethodDelete, "/device-invites/"+id, nil, nil)
+}
+
+// ─── one-time setup of the tailnet for remote access ───────────────────────
+// With the same token, right after the node logs in: this node's key never
+// expires (else remote access stops after the tailnet's expiry, 180 days by
+// default), and — tailnet-wide, each one only when asked — MagicDNS (the
+// ts.net name) and HTTPS certificates (the PWA on iPhone needs them).
+
+// tsDisableKeyExpiry: nodeID's key no longer expires.
+func tsDisableKeyExpiry(ctx context.Context, token, nodeID string) error {
+	return tsAPIDo(ctx, token, http.MethodPost, "/device/"+nodeID+"/key", map[string]any{"keyExpiryDisabled": true}, nil)
+}
+
+// tsEnableMagicDNS turns MagicDNS on for the token's tailnet.
+func tsEnableMagicDNS(ctx context.Context, token string) error {
+	return tsAPIDo(ctx, token, http.MethodPost, "/tailnet/-/dns/preferences", map[string]any{"magicDNS": true}, nil)
+}
+
+// tsEnableHTTPS turns HTTPS certificates on for the token's tailnet.
+func tsEnableHTTPS(ctx context.Context, token string) error {
+	return tsAPIDo(ctx, token, http.MethodPatch, "/tailnet/-/settings", map[string]any{"httpsEnabled": true}, nil)
+}
+
+type tsSetupStep struct {
+	Step  string `json:"step"` // key_expiry | magic_dns | https
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// POST /admin/remote/tailscale/setup {key_expiry, magic_dns, https}: runs
+// the chosen steps with the saved token; each one's outcome is reported, a
+// failure doesn't stop the others.
+func tailscaleSetup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		KeyExpiry bool `json:"key_expiry"`
+		MagicDNS  bool `json:"magic_dns"`
+		HTTPS     bool `json:"https"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "richiesta non valida"})
+		return
+	}
+	token := tsAPIToken()
+	if token == "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"detail": "manca il token API di Tailscale"})
+		return
+	}
+	s := inviteRemoteStatus()
+	if s.ControlURL != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"detail": "con Headscale queste impostazioni si gestiscono sul suo server"})
+		return
+	}
+	var steps []tsSetupStep
+	run := func(step string, f func() error) {
+		st := tsSetupStep{Step: step, OK: true}
+		if err := f(); err != nil {
+			st.OK, st.Error = false, err.Error()
+			log.Printf("[remote] configurazione Tailscale, %s: %v", step, err)
+		}
+		steps = append(steps, st)
+	}
+	if body.MagicDNS {
+		run("magic_dns", func() error { return tsEnableMagicDNS(r.Context(), token) })
+	}
+	if body.HTTPS {
+		run("https", func() error { return tsEnableHTTPS(r.Context(), token) })
+	}
+	if body.KeyExpiry {
+		run("key_expiry", func() error {
+			nodeID, err := tsNodeID(r.Context(), token, s)
+			if err != nil {
+				return err
+			}
+			return tsDisableKeyExpiry(r.Context(), token, nodeID)
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"steps": steps})
 }

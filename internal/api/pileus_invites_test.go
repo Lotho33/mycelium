@@ -58,6 +58,19 @@ func fakeTailscale(t *testing.T) *[]string {
 			w.Write([]byte(`[{"id":"inv42","inviteUrl":"https://login.tailscale.com/admin/invite/abc"}]`))
 		case r.Method == http.MethodGet && r.URL.Path == "/tailnet/-/devices":
 			w.Write([]byte(`{"devices":[{"nodeId":"nOTHER","addresses":["100.64.0.9"]},{"nodeId":"nNODE1CNTRL","addresses":["100.64.0.5","fd7a::5"]}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/device/nNODE1CNTRL/key":
+			b, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(b), `"keyExpiryDisabled":true`) {
+				t.Errorf("key body = %s", b)
+			}
+		case r.Method == http.MethodPost && r.URL.Path == "/tailnet/-/dns/preferences":
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"message":"no DNS servers configured"}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/tailnet/-/settings":
+			b, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(b), `"httpsEnabled":true`) {
+				t.Errorf("settings body = %s", b)
+			}
 		case r.Method == http.MethodDelete && r.URL.Path == "/device-invites/inv42":
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -180,5 +193,45 @@ func TestCreateInvite_ExternalTailscale(t *testing.T) {
 	}
 	if (*calls)[0] != "GET /tailnet/-/devices" || (*calls)[1] != "POST /device/nNODE1CNTRL/device-invites" {
 		t.Fatalf("calls = %v", *calls)
+	}
+}
+
+// The setup runs every chosen step; one failing (MagicDNS refused here) is
+// reported and doesn't stop the others.
+func TestTailscaleSetup(t *testing.T) {
+	withRemote(t, runningRemote())
+	calls := fakeTailscale(t)
+	t.Setenv("MYCELIUM_REMOTE_API_TOKEN", "tskey-api-test")
+	w, out := doJSON(t, tailscaleSetup, http.MethodPost, "/", `{"key_expiry":true,"magic_dns":true,"https":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d %s", w.Code, w.Body.String())
+	}
+	got := map[string]bool{}
+	for _, st := range out["steps"].([]any) {
+		m := st.(map[string]any)
+		got[m["step"].(string)] = m["ok"].(bool)
+		if m["step"] == "magic_dns" && !strings.Contains(m["error"].(string), "no DNS servers") {
+			t.Errorf("magic_dns error = %v", m["error"])
+		}
+	}
+	if !got["key_expiry"] || !got["https"] || got["magic_dns"] || len(got) != 3 {
+		t.Fatalf("steps = %v", got)
+	}
+	if len(*calls) != 3 {
+		t.Fatalf("calls = %v", *calls)
+	}
+	// Only what is asked for.
+	*calls = nil
+	doJSON(t, tailscaleSetup, http.MethodPost, "/", `{"key_expiry":true}`)
+	if len(*calls) != 1 || (*calls)[0] != "POST /device/nNODE1CNTRL/key" {
+		t.Fatalf("calls = %v", *calls)
+	}
+}
+
+func TestTailscaleSetup_NoToken(t *testing.T) {
+	withRemote(t, runningRemote())
+	t.Setenv("MYCELIUM_REMOTE_API_TOKEN", "")
+	if w, _ := doJSON(t, tailscaleSetup, http.MethodPost, "/", `{"key_expiry":true}`); w.Code != http.StatusConflict {
+		t.Fatalf("status = %d", w.Code)
 	}
 }

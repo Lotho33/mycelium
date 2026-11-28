@@ -2099,28 +2099,79 @@ function inviteBlock(d) {
         ${headscale ? '' : html`<span class="muted small">${d.api_token_set
             ? t('Tailscale collegato: il link di accesso al server si crea da solo a ogni invito.')
             : t('Collega Tailscale con un token API e il link di accesso al server si crea da solo; senza, lo copi tu dalla console.')}
-            <button class="btn btn-ghost btn-sm" data-action="invite-token">${icon('lock')}${d.api_token_set ? t('Token') : t('Collega Tailscale')}</button></span>`}
+            <button class="btn btn-ghost btn-sm" data-action="ts-connect">${icon('lock')}${d.api_token_set ? t('Token') : t('Collega Tailscale')}</button></span>`}
         ${active.length ? html`<div class="list">${active.map(row)}</div>` : ''}
         <div class="form-actions start"><button class="btn btn-secondary" data-action="invite-new">${icon('plus')}${t('Nuovo invito')}</button></div>
     </div>`;
 }
-async function inviteToken() {
+// ─── Tailscale collegato con un token API ───────────────────────────────────
+// One token, pasted once right after the login: the server turns off its own
+// key expiry and, if asked, MagicDNS and HTTPS for the tailnet; later it
+// creates the share links of the invites. Tailscale makes these tokens expire
+// (1-90 days); what was set up stays, only new invites need a valid one.
+const TS_KEYS_URL = 'https://login.tailscale.com/admin/settings/keys';
+function tsConnectBlock(d) {
+    if (d.control_url || d.api_token_set) return '';
+    return html`<div class="callout info">${icon('sparkle')}<div>
+        <b>${t('Completa la configurazione con Tailscale')}</b>
+        <span>${t('Con un token API di Tailscale il server fa da solo il resto: non fa scadere il proprio accesso, abilita il nome .ts.net e i certificati HTTPS se mancano, e crea i link per invitare la famiglia.')}</span>
+        <div class="form-actions start">
+            <a class="btn btn-secondary btn-sm" href="${TS_KEYS_URL}" target="_blank" rel="noopener noreferrer">${icon('link')}${t('Crea il token')}</a>
+            <button class="btn btn-primary btn-sm" data-action="ts-connect">${icon('lock')}${t('Incolla il token')}</button>
+        </div>
+    </div></div>`;
+}
+const TS_STEP_NAMES = () => ({ key_expiry: t('Accesso del server senza scadenza'), magic_dns: t('MagicDNS'), https: t('Certificati HTTPS') });
+async function tsSetup(steps) {
+    const r = await api('/admin/remote/tailscale/setup', { method: 'POST', json: steps });
+    if (!r.ok) { toast(r.error || t('Operazione non riuscita.'), 'err'); return; }
+    const names = TS_STEP_NAMES();
+    const bad = (r.data.steps || []).filter(s => !s.ok);
+    if (!bad.length) toast(t('Fatto: {list}.', { list: (r.data.steps || []).map(s => names[s.step]).join(', ') }), 'ok');
+    else await dialog({
+        title: t('Configurazione di Tailscale'),
+        body: html`<ul class="ts-steps">${(r.data.steps || []).map(s => html`<li class="${s.ok ? 'ok' : 'err'}">${icon(s.ok ? 'check' : 'alert')}<span><b>${names[s.step]}</b>${s.ok ? '' : html`<small>${s.error}</small>`}</span></li>`)}</ul>
+            <p class="muted small">${t('Quello che non è riuscito si può fare a mano nella console di Tailscale.')}</p>`,
+        confirm: false, cancel: t('Chiudi'),
+    });
+    await loadRemote();
+    renderRemote();
+}
+async function tsConnect() {
     const d = remoteState || {};
+    const builtin = d.state === 'running';
+    let steps = null;
     await dialog({
         title: t('Collega Tailscale'),
-        body: html`<p class="muted">${tr('Crea un <b>API access token</b> nella console di Tailscale (<i>Settings → Keys → Generate access token</i>) e incollalo qui. Serve solo a creare e togliere i link di accesso a questo server; resta sul server e non viene mai mostrato.')}</p>
-            <p class="muted small">${t('Tailscale fa scadere questi token (al massimo dopo 90 giorni): quando succede, l\'invito te lo dice e ne incolli uno nuovo.')}</p>
+        body: html`<p class="muted">${tr('Nella console di Tailscale apri <i>Settings → Keys</i>, scegli <b>Generate access token</b> (durata fino a 90 giorni) e incollalo qui. Resta sul server e non viene mai mostrato.')}</p>
+            <a class="btn btn-ghost btn-sm" href="${TS_KEYS_URL}" target="_blank" rel="noopener noreferrer">${icon('link')}${t('Apri la pagina delle chiavi')}</a>
             ${d.api_token_env ? html`<p class="muted small">${t('È impostato da MYCELIUM_REMOTE_API_TOKEN: qui non ha effetto.')}</p>` : ''}`,
-        fields: [{ name: 'api_token', label: t('Token API'), type: 'password', mono: true, placeholder: d.api_token_set ? t('Impostato · lascia vuoto per toglierlo') : 'tskey-api-…' }],
+        fields: [
+            { name: 'api_token', label: t('Token API'), type: 'password', mono: true,
+                placeholder: d.api_token_set ? t('Impostato · lascia vuoto per toglierlo') : 'tskey-api-…' },
+            { name: 'key_expiry', type: 'switch', value: true, label: t('Non far scadere l\'accesso di questo server'),
+                hint: t('Senza, Tailscale lo scollega dopo qualche mese (180 giorni di base) e l\'accesso da fuori casa smette di funzionare. Riguarda solo questo server.') },
+            ...(d.magic_dns ? [] : [{ name: 'magic_dns', type: 'switch', value: true, label: t('Abilita MagicDNS'),
+                hint: t('Dà al server il nome .ts.net. Vale per tutta la tua tailnet.') }]),
+            ...(builtin && !d.cert_domains?.length ? [{ name: 'https', type: 'switch', value: true, label: t('Abilita i certificati HTTPS'),
+                hint: t('Servono per l\'app web su iPhone e Mac. Vale per tutta la tailnet; i nomi dei dispositivi compaiono nei registri pubblici dei certificati (si vede il nome, non diventano raggiungibili).') }] : []),
+        ],
         confirm: t('Salva'),
         onSubmit: async v => {
-            const r = await api('/admin/remote/settings', { method: 'PUT', json: { api_token: v.api_token.trim() } });
-            if (!r.ok) return r.error;
-            toast(v.api_token.trim() ? t('Tailscale collegato.') : t('Token rimosso.'), 'ok');
+            const tok = v.api_token.trim();
+            if (tok || d.api_token_set) {
+                const r = await api('/admin/remote/settings', { method: 'PUT', json: { api_token: tok } });
+                if (!r.ok) return r.error;
+            }
+            if (!tok && !d.api_token_set) return t('Incolla il token.');
+            if (!tok) { toast(t('Token rimosso.'), 'ok'); return; }
+            steps = { key_expiry: !!v.key_expiry, magic_dns: !!v.magic_dns, https: !!v.https };
         },
     });
     await loadRemote();
     renderRemote();
+    if (steps && (steps.key_expiry || steps.magic_dns || steps.https)) await tsSetup(steps);
+    else if (steps) toast(t('Tailscale collegato.'), 'ok');
 }
 async function inviteNew() {
     const d = remoteState || {};
@@ -2308,6 +2359,7 @@ function renderRemote() {
                 <span class="muted">${t('Le app native lo trovano da sole. Su iPhone, iPad e Mac installa l\'app web da questo indirizzo (pagina App Pileus), con l\'app Tailscale attiva.')}</span>
                 ${d.fqdn ? '' : html`<span class="muted">${t('Nome MagicDNS non disponibile: si usa l\'indirizzo IP, che resta lo stesso finché il nodo esiste.')}</span>`}
             </div></div>` : ''}
+            ${tsConnectBlock(d)}
             ${adminRemoteBlock(d)}
             ${inviteBlock(d)}
             <dl class="kv">
@@ -2386,19 +2438,21 @@ function renderRemote() {
                     ? t('Il server Headscale non rilascia certificati: le app native funzionano, la web app su iPhone no.')
                     : (d.magic_dns ? tr('Abilita <b>HTTPS Certificates</b> nella console di Tailscale (pagina DNS).') : tr('Abilita <b>MagicDNS</b> e poi <b>HTTPS Certificates</b> nella console di Tailscale (pagina DNS).'))}</span>
                 <span class="muted">${t('Il nome del server comparirà nei registri pubblici dei certificati (Certificate Transparency): rivela il nome, non rende il server raggiungibile.')}</span>
-            </div>${d.dns_console_url ? html`<a class="btn btn-secondary btn-sm" href="${d.dns_console_url}" target="_blank" rel="noopener noreferrer">${t('Apri DNS')}</a>` : ''}</div>`;
+            </div>${!d.control_url && d.api_token_set ? html`<button class="btn btn-primary btn-sm" data-action="ts-https">${t('Abilita da qui')}</button>` : ''}${d.dns_console_url ? html`<a class="btn btn-secondary btn-sm" href="${d.dns_console_url}" target="_blank" rel="noopener noreferrer">${t('Apri DNS')}</a>` : ''}</div>`;
         } else {
             setPill(t('Certificato in arrivo'), 'info pulse');
             main = html`<p class="remote-p">${t('Collegato. Il certificato HTTPS per {name} è in preparazione: il codice compare appena è pronto.', { name: d.fqdn })}</p>
                 ${d.cert_error ? html`<p class="muted remote-p">${t('Ultimo tentativo: {err}', { err: d.cert_error })}</p>` : ''}`;
         }
         mount(box, html`${main}
+            ${tsConnectBlock(d)}
             ${adminRemoteBlock(d)}
             ${d.https_ready ? inviteBlock(d) : ''}
             ${daysLeft !== null && daysLeft <= 14 ? html`<div class="callout warn">${icon('clock')}<div><b>${daysLeft < 0 ? t('La chiave del server è scaduta') : t('La chiave del server scade tra {n} giorni', { n: daysLeft })}</b>
                 <span>${d.control_url
                     ? t('Allo scadere l\'accesso da fuori casa smette di funzionare. Su Headscale rinnova la chiave del nodo o registralo con una chiave senza scadenza.')
                     : t('Allo scadere l\'accesso da fuori casa smette di funzionare. Nella console disattiva la scadenza per questa macchina (Disable key expiry).')}</span></div>
+                ${!d.control_url && d.api_token_set ? html`<button class="btn btn-primary btn-sm" data-action="ts-noexpiry">${t('Disattiva scadenza')}</button>` : ''}
                 ${d.console_url ? html`<a class="btn btn-secondary btn-sm" href="${d.console_url}" target="_blank" rel="noopener noreferrer">${t('Console')}</a>` : ''}</div>` : ''}
             ${err}
             ${kv}
@@ -3104,7 +3158,9 @@ document.addEventListener('click', async e => {
         case 'invite-new': inviteNew(); break;
         case 'invite-show': inviteShow(b.dataset.code); break;
         case 'invite-revoke': inviteRevoke(b.dataset.code); break;
-        case 'invite-token': inviteToken(); break;
+        case 'ts-connect': tsConnect(); break;
+        case 'ts-noexpiry': tsSetup({ key_expiry: true }); break;
+        case 'ts-https': tsSetup({ magic_dns: !remoteState?.magic_dns, https: true }); break;
         case 'webapp-versions': webAppVersions(); break;
         case 'remote-logout':
             if (!(await confirmDialog(t('Scollegare il server dal tuo account?'), t('Il server esce dalla tailnet e dimentica il collegamento. Per riattivarlo servirà un nuovo accesso; la vecchia macchina si può rimuovere dalla console.'), { confirm: t('Scollega'), danger: true }))) return;
