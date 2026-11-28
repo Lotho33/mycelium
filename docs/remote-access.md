@@ -223,6 +223,7 @@ Consequences, checked against the current code:
 | `remote_hostname` | `MYCELIUM_REMOTE_HOSTNAME` | `mycelium` | Requested machine name |
 | `remote_control_url` | `MYCELIUM_REMOTE_CONTROL_URL` | `""` | Headscale URL; empty = Tailscale |
 | — | `MYCELIUM_REMOTE_AUTHKEY` (or `TS_AUTHKEY`) | — | Headless login with a pre-auth key, skips `needs_login` |
+| `remote_tailscale_api_token` | `MYCELIUM_REMOTE_API_TOKEN` | `""` | Tailscale API access token: lets the server share its own node for each household invite. Never returned to the dashboard |
 
 The node state lives in `data/tailscale/` (mode `0700`, already inside the
 data volume). The settings go through the allowlist of `Settings.Save`.
@@ -375,6 +376,24 @@ State kept elsewhere (e.g. `./tailscale`): copy it first, with the container
 stopped: `cp -a tailscale/. data/tailscale/ && chown -R 10001:10001
 data/tailscale`, then restart mycelium. Without any old state the node asks
 for a new login like a fresh install.
+
+## Household invites
+
+The remote access card can invite someone who lives here: the dashboard
+gives a message to send (how to reach this server over Tailscale, where to
+get Pileus, the server's address) and, separately, a pairing code valid for
+days for all of that person's devices (up to 10). The code is not in the
+message, so a forwarded invite alone lets nobody in. Invites can be revoked,
+optionally together with the devices they paired.
+
+Reaching the server: with a Tailscale API access token set, each invite
+creates a single-use device share of this server's node (Tailscale API
+`POST /device/{nodeId}/device-invites`; the node id is the built-in node's,
+or looked up by IP when the machine's own Tailscale is in use) and revoking
+deletes it. Device invites can't be created with an OAuth client token, and
+access tokens expire (90 days at most). Without a token the admin pastes a
+share link made in the console. With Headscale there is no device sharing:
+the person is added to the network by hand.
 
 ## Backup, restore and moving machines
 

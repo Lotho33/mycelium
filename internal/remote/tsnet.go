@@ -466,6 +466,7 @@ func snapshot(st *ipnstate.Status, prev Status) Status {
 	}
 	if self := st.Self; self != nil && s.State == StateRunning {
 		s.FQDN = strings.TrimSuffix(self.DNSName, ".")
+		s.NodeID = string(self.ID)
 		for _, ip := range self.TailscaleIPs {
 			if ip.Is4() && s.IPv4 == "" {
 				s.IPv4 = ip.String()

@@ -58,10 +58,13 @@ type Status struct {
 	ControlURL string `json:"control_url,omitempty"`
 	AuthURL    string `json:"auth_url,omitempty"`
 	FQDN       string `json:"fqdn,omitempty"`
-	IPv4       string `json:"ipv4,omitempty"`
-	IPv6       string `json:"ipv6,omitempty"`
-	Tailnet    string `json:"tailnet,omitempty"`
-	MagicDNS   bool   `json:"magic_dns"`
+	// NodeID is the node's stable id on the control server (the "nodeId"
+	// of the Tailscale API).
+	NodeID   string `json:"node_id,omitempty"`
+	IPv4     string `json:"ipv4,omitempty"`
+	IPv6     string `json:"ipv6,omitempty"`
+	Tailnet  string `json:"tailnet,omitempty"`
+	MagicDNS bool   `json:"magic_dns"`
 	// CertDomains is empty when HTTPS certificates aren't enabled in the
 	// tailnet; HTTPSReady flips once the certificate for FQDN is issued.
 	CertDomains []string   `json:"cert_domains,omitempty"`

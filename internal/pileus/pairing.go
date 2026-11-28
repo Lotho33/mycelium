@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mycelium/internal/managers"
 )
 
 // codeAlphabet excludes ambiguous characters (0/O, 1/I/L).
@@ -89,6 +91,11 @@ func VerifyPairingCode(candidate, deviceID string) bool {
 			return true
 		}
 	}
+	// An invite's code (managers/invites.go): valid for days, several
+	// devices of the same person.
+	if managers.DB != nil && managers.DB.UseInvite(c, deviceID) {
+		return true
+	}
 	pairingMu.Lock()
 	defer pairingMu.Unlock()
 	p := currentPairing
@@ -106,6 +113,13 @@ func VerifyPairingCode(candidate, deviceID string) bool {
 	p.deviceID = deviceID
 	return true
 }
+
+// InviteCodeLen: an invite's code is longer than a dashboard one (it stays
+// valid for days), still typeable on a remote.
+const InviteCodeLen = 10
+
+// NewInviteCode returns a fresh code for an invite (managers/invites.go).
+func NewInviteCode() string { return randomCode(InviteCodeLen) }
 
 func randomCode(n int) string {
 	b := make([]byte, n)

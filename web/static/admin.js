@@ -2069,9 +2069,155 @@ pages.network = {
 // on its own once the login completes on the phone.
 let remoteState = undefined;
 async function loadRemote() {
-    const r = await api('/admin/remote/status');
+    const [r, inv] = await Promise.all([api('/admin/remote/status'), api('/admin/pileus/invites')]);
     remoteState = r.ok ? r.data : null;
+    invitesState = inv.ok ? inv.data : null;
 }
+
+// ─── Inviti in famiglia ─────────────────────────────────────────────────────
+// For someone who lives here: a message to send them (how to reach this
+// server over Tailscale, where to get Pileus, the server's address) and,
+// separately, the pairing code — given in person or in another message, so
+// a forwarded invite alone lets nobody in. With a Tailscale API token the
+// server shares its own node for each invite; otherwise the admin pastes a
+// share link made in the Tailscale console.
+let invitesState = null;
+function inviteBlock(d) {
+    if (!d?.app_url) return '';
+    const active = (invitesState?.invites || []).filter(i => i.active);
+    const headscale = !!d.control_url;
+    const row = i => html`<div class="list-row">
+        <span class="list-main"><span class="list-title">${i.label || t('Invito')}</span>
+            <span class="list-sub">${t('Scade il {d}', { d: fmtDate(i.expires_at) })} · ${t('{n} dispositivi abbinati', { n: i.devices.length })}</span></span>
+        <span class="list-actions">
+            <button class="btn btn-ghost btn-sm" data-action="invite-show" data-code="${i.code}">${t('Apri')}</button>
+            <button class="btn btn-ghost btn-sm danger-text" data-action="invite-revoke" data-code="${i.code}">${t('Revoca')}</button>
+        </span></div>`;
+    return html`<div class="rm-admin">
+        <div class="rm-admin-h">${icon('users')}<b>${t('Invita un familiare')}</b></div>
+        <span class="muted small">${t('Per chi vive con te: con Tailscale raggiunge solo questo server, in casa e fuori, e usa Pileus con i profili di casa. Gli mandi un messaggio con i passi, e gli dai a parte il codice per collegare i suoi dispositivi.')}</span>
+        ${headscale ? '' : html`<span class="muted small">${d.api_token_set
+            ? t('Tailscale collegato: il link di accesso al server si crea da solo a ogni invito.')
+            : t('Collega Tailscale con un token API e il link di accesso al server si crea da solo; senza, lo copi tu dalla console.')}
+            <button class="btn btn-ghost btn-sm" data-action="invite-token">${icon('lock')}${d.api_token_set ? t('Token') : t('Collega Tailscale')}</button></span>`}
+        ${active.length ? html`<div class="list">${active.map(row)}</div>` : ''}
+        <div class="form-actions start"><button class="btn btn-secondary" data-action="invite-new">${icon('plus')}${t('Nuovo invito')}</button></div>
+    </div>`;
+}
+async function inviteToken() {
+    const d = remoteState || {};
+    await dialog({
+        title: t('Collega Tailscale'),
+        body: html`<p class="muted">${tr('Crea un <b>API access token</b> nella console di Tailscale (<i>Settings → Keys → Generate access token</i>) e incollalo qui. Serve solo a creare e togliere i link di accesso a questo server; resta sul server e non viene mai mostrato.')}</p>
+            <p class="muted small">${t('Tailscale fa scadere questi token (al massimo dopo 90 giorni): quando succede, l\'invito te lo dice e ne incolli uno nuovo.')}</p>
+            ${d.api_token_env ? html`<p class="muted small">${t('È impostato da MYCELIUM_REMOTE_API_TOKEN: qui non ha effetto.')}</p>` : ''}`,
+        fields: [{ name: 'api_token', label: t('Token API'), type: 'password', mono: true, placeholder: d.api_token_set ? t('Impostato · lascia vuoto per toglierlo') : 'tskey-api-…' }],
+        confirm: t('Salva'),
+        onSubmit: async v => {
+            const r = await api('/admin/remote/settings', { method: 'PUT', json: { api_token: v.api_token.trim() } });
+            if (!r.ok) return r.error;
+            toast(v.api_token.trim() ? t('Tailscale collegato.') : t('Token rimosso.'), 'ok');
+        },
+    });
+    await loadRemote();
+    renderRemote();
+}
+async function inviteNew() {
+    const d = remoteState || {};
+    const auto = !!invitesState?.auto_share;
+    let created = null;
+    await dialog({
+        title: t('Nuovo invito'),
+        body: auto ? '' : d.control_url
+            ? html`<p class="muted">${t('Con Headscale non si condivide un singolo dispositivo: lascia vuoto il link e aggiungi tu la persona alla rete.')}</p>`
+            : html`<p class="muted">${tr('Senza token, il link di accesso lo crei tu: nella console di Tailscale apri <i>Machines</i>, sul server <b>{name}</b> scegli <i>Share…</i> e copia il link.', { name: esc(d.hostname || 'mycelium') })}</p>
+                ${d.console_url ? html`<a class="btn btn-ghost btn-sm" href="${d.console_url}" target="_blank" rel="noopener noreferrer">${icon('link')}${t('Apri la console')}</a>` : ''}`,
+        fields: [
+            { name: 'label', label: t('Per chi è'), placeholder: t('es. Marco'), maxlength: 40 },
+            ...(auto ? [] : [{ name: 'share_url', label: t('Link di accesso al server'), mono: true, placeholder: 'https://login.tailscale.com/…',
+                hint: t('Vuoto se la persona è già nella tua rete, o la aggiungi tu.') }]),
+            { name: 'days', label: t('Il codice vale per (giorni)'), type: 'number', value: 7, inputmode: 'numeric' },
+        ],
+        confirm: t('Crea invito'),
+        onSubmit: async v => {
+            const r = await api('/admin/pileus/invites', { method: 'POST',
+                json: { label: v.label.trim(), share_url: (v.share_url || '').trim(), days: parseInt(v.days, 10) || 7 } });
+            if (!r.ok) return r.error;
+            created = r.data;
+        },
+    });
+    await loadRemote();
+    renderRemote();
+    if (created) inviteShow(created.code);
+}
+// The message to send: everything but the pairing code.
+function inviteMessage(inv) {
+    const st = invitesState || {};
+    const lines = [
+        t('Ciao! Ti ho dato accesso a Pileus, i film e le serie del server di casa.'),
+        '',
+        `1. ${t('Installa Tailscale e accedi (è gratuito):')} https://tailscale.com/download`,
+        inv.share_url ? `2. ${t('Apri questo link e accetta:')} ${inv.share_url}`
+            : `2. ${t('Ti aggiungo io alla rete privata: ti avviso quando è fatto.')}`,
+        `3. ${t('Installa Pileus:')}`,
+        `   • ${t('Android, Windows, Linux:')} ${st.downloads || ''}`,
+        `   • ${t('iPhone, iPad e Mac: apri {url} in Safari e aggiungilo alla schermata Home (sul Mac: File → Aggiungi al Dock)', { url: st.app_url || '' })}`,
+        `4. ${t('Se l\'app chiede il server, scrivi:')} ${st.address || ''}`,
+        `5. ${t('Il codice per collegarla te lo do io a parte.')}`,
+        '',
+        t('Tieni Tailscale acceso quando usi Pileus, in casa e fuori.'),
+    ];
+    return lines.join('\n');
+}
+async function inviteShow(code) {
+    const inv = (invitesState?.invites || []).find(i => i.code === code);
+    if (!inv?.active) { toast(t('Invito non più valido.'), 'err'); return; }
+    const msg = inviteMessage(inv);
+    const share = navigator.share ? html`<button type="button" class="btn btn-secondary" data-invite-share="${msg}">${icon('upload')}${t('Condividi')}</button>` : '';
+    await dialog({
+        title: inv.label ? t('Invito per {name}', { name: inv.label }) : t('Invito'),
+        body: html`
+            <b>${t('1. Mandagli questo messaggio')}</b>
+            <pre class="invite-msg">${msg}</pre>
+            <div class="form-actions start">
+                <button type="button" class="btn btn-primary" data-copy="${msg}" data-copy-msg="${t('Messaggio copiato.')}">${icon('copy')}${t('Copia messaggio')}</button>
+                ${share}
+            </div>
+            ${inv.share_url ? html`<div class="rm-qr"><img src="/admin/pileus/invites/${encodeURIComponent(code)}/qr.svg" alt="${t('Codice QR')}"><div>
+                <span class="muted">${t('Se è qui con te: inquadra il codice con il suo telefono per aprire il link di accesso al server.')}</span></div></div>` : ''}
+            <b>${t('2. Dagli il codice a parte')}</b>
+            <div class="rm-url"><code class="invite-code">${inv.code}</code>
+                <button type="button" class="btn btn-ghost btn-sm" data-copy="${inv.code}" data-copy-msg="${t('Codice copiato.')}">${icon('copy')}${t('Copia')}</button></div>
+            <span class="muted small">${t('A voce o in un messaggio diverso: senza codice il link da solo non basta. Vale fino al {d} per tutti i suoi dispositivi.', { d: fmtDate(inv.expires_at) })}</span>`,
+        confirm: false,
+        cancel: t('Chiudi'),
+    });
+}
+async function inviteRevoke(code) {
+    const inv = (invitesState?.invites || []).find(i => i.code === code);
+    let devices = false;
+    const ok = await dialog({
+        title: t('Revocare l\'invito?'),
+        body: html`<p>${t('Il codice non collegherà più nuovi dispositivi, e il link di accesso creato dal server non si potrà più accettare.')}</p>
+            <p class="muted small">${t('Chi l\'ha già accettato resta nella condivisione: per toglierlo del tutto rimuovilo dalla console di Tailscale (Machines → il server → Share).')}</p>`,
+        fields: inv?.devices?.length ? [{ name: 'devices', type: 'switch', value: false,
+            label: t('Scollega anche i {n} dispositivi collegati', { n: inv.devices.length }),
+            hint: t('Pileus smette subito di funzionare su quei dispositivi.') }] : [],
+        confirm: t('Revoca'),
+        danger: true,
+        onSubmit: v => { devices = !!v.devices; },
+    });
+    if (!ok) return;
+    const r = await api(`/admin/pileus/invites/${encodeURIComponent(code)}${devices ? '?devices=1' : ''}`, { method: 'DELETE' });
+    toast(r.ok ? t('Invito revocato.') : (r.error || t('Operazione non riuscita.')), r.ok ? 'ok' : 'err');
+    await loadRemote();
+    renderRemote();
+}
+document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-invite-share]');
+    if (!b) return;
+    try { await navigator.share({ title: 'Pileus', text: b.dataset.inviteShare }); } catch { /* annullato */ }
+});
 // The QR image is re-fetched only when its text changes (a short hash in
 // the query: the link itself never goes in a URL).
 function remoteQR(kind, text) {
@@ -2163,6 +2309,7 @@ function renderRemote() {
                 ${d.fqdn ? '' : html`<span class="muted">${t('Nome MagicDNS non disponibile: si usa l\'indirizzo IP, che resta lo stesso finché il nodo esiste.')}</span>`}
             </div></div>` : ''}
             ${adminRemoteBlock(d)}
+            ${inviteBlock(d)}
             <dl class="kv">
                 ${d.fqdn ? html`<dt>${t('Nome sulla tailnet')}</dt><dd>${d.fqdn}</dd>` : ''}
                 <dt>${t('Indirizzo IP')}</dt><dd>${d.ipv4 || '—'}</dd>
@@ -2247,6 +2394,7 @@ function renderRemote() {
         }
         mount(box, html`${main}
             ${adminRemoteBlock(d)}
+            ${d.https_ready ? inviteBlock(d) : ''}
             ${daysLeft !== null && daysLeft <= 14 ? html`<div class="callout warn">${icon('clock')}<div><b>${daysLeft < 0 ? t('La chiave del server è scaduta') : t('La chiave del server scade tra {n} giorni', { n: daysLeft })}</b>
                 <span>${d.control_url
                     ? t('Allo scadere l\'accesso da fuori casa smette di funzionare. Su Headscale rinnova la chiave del nodo o registralo con una chiave senza scadenza.')
@@ -2953,6 +3101,10 @@ document.addEventListener('click', async e => {
         case 'remote-relogin': remoteAction('/admin/remote/relogin'); break;
         case 'remote-settings': remoteSettings(); break;
         case 'remote-copy': copyText(remoteState?.app_url || '', t('Indirizzo copiato.')); break;
+        case 'invite-new': inviteNew(); break;
+        case 'invite-show': inviteShow(b.dataset.code); break;
+        case 'invite-revoke': inviteRevoke(b.dataset.code); break;
+        case 'invite-token': inviteToken(); break;
         case 'webapp-versions': webAppVersions(); break;
         case 'remote-logout':
             if (!(await confirmDialog(t('Scollegare il server dal tuo account?'), t('Il server esce dalla tailnet e dimentica il collegamento. Per riattivarlo servirà un nuovo accesso; la vecchia macchina si può rimuovere dalla console.'), { confirm: t('Scollega'), danger: true }))) return;

@@ -50,6 +50,9 @@ func factoryResetHandler(w http.ResponseWriter, r *http.Request) {
 	if _, err := managers.DB.Exec(`DELETE FROM series_latest`); err != nil {
 		log.Printf("[admin] factory reset: series_latest: %v", err)
 	}
+	if _, err := managers.DB.Exec(`DELETE FROM pileus_invites`); err != nil {
+		log.Printf("[admin] factory reset: pileus_invites: %v", err)
+	}
 	devRes, err := managers.DB.Exec(`DELETE FROM pileus_devices`)
 	if err != nil {
 		http.Error(w, "db error (devices): "+err.Error(), http.StatusInternalServerError)

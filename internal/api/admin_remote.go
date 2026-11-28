@@ -214,7 +214,11 @@ type remoteStatusResponse struct {
 	HostnameEnv    bool     `json:"hostname_env"`
 	ControlURLEnv  bool     `json:"control_url_env"`
 	AuthKeyFromEnv bool     `json:"authkey_env"`
-	Available      bool     `json:"available"`
+	// A Tailscale API token is set (its value never leaves the server), and
+	// whether it comes from the environment.
+	APITokenSet bool `json:"api_token_set"`
+	APITokenEnv bool `json:"api_token_env"`
+	Available   bool `json:"available"`
 	// External: the Tailscale already on the machine, in use (state
 	// "external").
 	External *remote.External `json:"external,omitempty"`
@@ -226,6 +230,8 @@ func remoteStatusSnapshot() remoteStatusResponse {
 		HostnameEnv:    firstEnv("MYCELIUM_REMOTE_HOSTNAME") != "",
 		ControlURLEnv:  firstEnv("MYCELIUM_REMOTE_CONTROL_URL") != "",
 		AuthKeyFromEnv: firstEnv("MYCELIUM_REMOTE_AUTHKEY", "TS_AUTHKEY") != "",
+		APITokenSet:    tsAPIToken() != "",
+		APITokenEnv:    firstEnv("MYCELIUM_REMOTE_API_TOKEN") != "",
 	}
 	if _, err := os.Stat(core.AppPath("data", "pileus-web", "index.html")); err == nil {
 		resp.WebAppReady = true
@@ -360,6 +366,8 @@ func saveRemoteSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Hostname   *string `json:"hostname"`
 		ControlURL *string `json:"control_url"`
+		// APIToken: "" removes it; absent leaves it as is.
+		APIToken *string `json:"api_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "richiesta non valida"})
@@ -385,6 +393,15 @@ func saveRemoteSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		save[remoteControlURLKey] = c
 	}
+	tokenOnly := body.Hostname == nil && body.ControlURL == nil
+	if body.APIToken != nil {
+		tok := strings.TrimSpace(*body.APIToken)
+		if tok != "" && (!strings.HasPrefix(tok, "tskey-api-") || len(tok) > 200) {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": "non è un token API di Tailscale (inizia con tskey-api-)"})
+			return
+		}
+		save[remoteAPITokenKey] = tok
+	}
 	if len(save) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -395,8 +412,9 @@ func saveRemoteSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	// Applied by restarting the node, not the process.
-	if remoteAcc.Running() {
+	// Applied by restarting the node, not the process (the API token alone
+	// doesn't touch the node).
+	if remoteAcc.Running() && !tokenOnly {
 		remoteAcc.Start(remoteOptions())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

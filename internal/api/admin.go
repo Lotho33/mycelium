@@ -54,6 +54,7 @@ func AdminRoutes(mux *http.ServeMux) {
 
 	// Pileus device pairing — rotating code instead of the admin password
 	RegisterPairingRoutes(mux)
+	RegisterInviteRoutes(mux)
 
 	// Pileus device management — list / revoke / restore a paired device
 	RegisterPileusDeviceRoutes(mux)
