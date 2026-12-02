@@ -125,7 +125,7 @@ environment variable:
 | Variable                | Default                 | Description |
 |-------------------------|-------------------------|-------------|
 | `REDIS_ADDR`            | `localhost:6379`        | Redis address (cache; optional) |
-| `MYCELIUM_SERVER_HOST`  | autodetected            | Address clients use for proxy/download URLs, e.g. `192.168.1.10:8000` or `https://media.example.com` |
+| `MYCELIUM_SERVER_HOST`  | autodetected            | Fallback address for proxy/download URLs, for clients that don't send the one they reached the server at (Pileus does), e.g. `192.168.1.10:8000` or `https://media.example.com` |
 | `MYCELIUM_TRUSTED_PROXY_CIDRS` | loopback         | Reverse proxies whose `X-Forwarded-*` headers are trusted |
 | `MYCELIUM_STATIC_PAIRING_CODE` | —                | Reusable pairing code (≥ 10 chars) for a public demo instance; see [docs/deploy-selfhosted.md](docs/deploy-selfhosted.md) |
 | `MYCELIUM_BROWSER_URL`  | —                       | Base URL of an optional browser service (see [Browser service](#browser-service)); overridable from the dashboard (Network → Browser service) |

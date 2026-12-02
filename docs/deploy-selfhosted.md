@@ -73,9 +73,9 @@ set the admin password, and install plugins from the dashboard.
 
 `network_mode: host` for mycelium/redis: the LAN discovery responder
 (UDP `:51900`) needs it, and it lets `ResolveStream` autodetect the server's IP
-for the video proxy URLs — no `MYCELIUM_SERVER_HOST` to set by hand. On a
-bridged setup you must set `MYCELIUM_SERVER_HOST` (env or dashboard) to a
-LAN-reachable address.
+for the video proxy URLs. On a bridged setup Pileus still gets working URLs
+(it sends the address it reached the server at); `MYCELIUM_SERVER_HOST` is
+only a fallback for clients that send none.
 
 Access from outside home (dashboard → Network, off by default) runs Tailscale
 inside the mycelium process: no compose change, no extra container, no port
@@ -89,8 +89,7 @@ Devices pair with a short-lived code generated from the dashboard. An
 instance meant for people you can't hand a code to (a public demo, an app
 store review) can set `MYCELIUM_STATIC_PAIRING_CODE` instead: a reusable code
 of at least 10 characters (case-insensitive) that any device can pair with.
-Only use it on an instance with nothing private on it, behind HTTPS, and set
-`MYCELIUM_SERVER_HOST` to its public `https://` origin.
+Only use it on an instance with nothing private on it, behind HTTPS.
 
 ### Checks
 

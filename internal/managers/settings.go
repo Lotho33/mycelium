@@ -116,7 +116,7 @@ func (s *SettingsManager) ResetAll() error {
 var (
 	allowedKeyPrefixes = []string{
 		"server_port",
-		"server_host", // address clients reach the server at, for the proxy URLs
+		"server_host", // fallback address for the proxy URLs (clients that send none)
 		// master_admin_hash is deliberately not writable here: only the one-shot
 		// setup and POST /admin/password/change write it, through SaveInternal.
 		"plugin_",   // plugin_<id>_disabled flags

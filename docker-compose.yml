@@ -59,8 +59,8 @@ services:
       # Optional VPN egress (SOCKS5/HTTP proxy). Plugins without
       # direct_egress: true fail closed while none is configured — by design.
       - VPN_PROXY_URL=${VPN_PROXY_URL:-}
-      # Bridge mode: the address clients use to reach this box, for the video
-      # proxy URLs (or set it from the dashboard).
+      # Optional: address for the video proxy URLs of clients that don't send
+      # the one they reached the server at (Pileus does).
       - MYCELIUM_SERVER_HOST=${MYCELIUM_SERVER_HOST:-}
       # The server drops root at start (entrypoint.sh); here ./plugins is a
       # bind mount, so run as the host user that edits it.

@@ -64,7 +64,8 @@ services:
       - MYCELIUM_BROWSER_URL=${MYCELIUM_BROWSER_URL:-}
       - MYCELIUM_BROWSER_API_KEY=${MYCELIUM_BROWSER_API_KEY:-}
       - VPN_PROXY_URL=${VPN_PROXY_URL:-}
-      # Empty: autodetected (host networking). Set it behind a reverse proxy.
+      # Empty: autodetected. Only a fallback for clients that don't send the
+      # address they reached the server at (Pileus does).
       - MYCELIUM_SERVER_HOST=${MYCELIUM_SERVER_HOST:-}
       # Dial upstream hosts over IPv6 first (IPv4 fallback). Only useful when
       # the host's IPv4 is shared (CGNAT) and it has a public IPv6.

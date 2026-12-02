@@ -477,72 +477,84 @@ func isTailnetHost(host string) bool {
 
 func clientProxyBase(ctx context.Context) (proxyScheme, proxyHost string) {
 	httpPort := managers.Settings.ServerPort()
-	// Precedence, weakest first:
-	//  1. http://127.0.0.1 — last resort (player on the same machine).
-	//  2. x-http-host / x-http-scheme — the client's hint; on the gRPC-web path
-	//     the bridge derives them from Host / X-Forwarded-*, so the URL uses the
-	//     browser's own origin and scheme. Loopback is ignored.
-	//  3. peer.LocalAddr — the local address of the native gRPC connection, i.e.
-	//     what the client dialed (correct with host networking; a veth address
-	//     in bridge mode). Always loopback on the gRPC-web path.
-	//  4. server_host / MYCELIUM_SERVER_HOST — explicit override, required in
-	//     bridge mode; may include a scheme ("https://media.example.com").
-	proxyScheme = "http"
-	proxyHost = "127.0.0.1:" + httpPort
-	// viaTailnet: the client reached this server through its tailnet name or
-	// address (internal/remote). Then the URL it dialed is the right one and
-	// server_host (a LAN or reverse-proxy address) must not replace it.
-	viaTailnet := false
+	// Precedence, strongest first:
+	//  1. x-http-host / x-http-scheme — the address the client says it
+	//     reached the server at (Pileus sends it on every call; on the
+	//     gRPC-web path the bridge derives it from Host / X-Forwarded-*, so it
+	//     is the browser's own origin and scheme). It is what certainly works
+	//     for that client, scheme included: an https page gets https URLs.
+	//     Loopback is ignored.
+	//  2. A client on the tailnet (internal/remote) that sent no address: the
+	//     tailnet address it dialed.
+	//  3. server_host / MYCELIUM_SERVER_HOST — only for clients that say
+	//     nothing (older or third-party ones), e.g. behind Docker's bridge
+	//     network, where the connection's local address is the container's.
+	//     It may include a scheme ("https://media.example.com").
+	//  4. peer.LocalAddr — the local address of the native gRPC connection,
+	//     what the client dialed (right with host networking).
+	//  5. http://127.0.0.1 — last resort (player on the same machine).
+	var hintHost, hintScheme, mdScheme string
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		if vals := md.Get("x-http-scheme"); len(vals) > 0 && (vals[0] == "http" || vals[0] == "https") {
-			proxyScheme = vals[0]
+			mdScheme = vals[0]
 		}
 		if vals := md.Get("x-http-host"); len(vals) > 0 && vals[0] != "" {
-			if host, scheme, hok := parseHTTPHostHint(vals[0], httpPort); hok {
-				proxyHost = host
-				if scheme != "" {
-					proxyScheme = scheme
-				}
-			}
-			if hint := strings.TrimSpace(vals[0]); isTailnetHost(hint) {
-				viaTailnet = true
-				// A bare tailnet name is the browser on https://<fqdn>/
-				// (or http:// on :80): the default port of the scheme, not
-				// the LAN HTTP port, which on the tailnet is plain HTTP.
+			hint := strings.TrimSpace(vals[0])
+			if host, scheme, hok := parseHTTPHostHint(hint, httpPort); hok {
+				hintHost, hintScheme = host, scheme
+				// A bare name is a browser on the default port of its scheme
+				// (https://<name>/ → 443, http:// → 80): a page served by a
+				// reverse proxy or on the tailnet name. Pileus always adds the
+				// port otherwise (LAN: :8000), so no port means none.
 				if !strings.Contains(hint, "://") {
 					if _, _, err := net.SplitHostPort(hint); err != nil {
-						proxyHost = hint
+						hintHost = hint
 					}
 				}
 			}
 		}
 	}
+	if hintHost != "" {
+		scheme := hintScheme
+		if scheme == "" {
+			scheme = mdScheme
+		}
+		if scheme == "" {
+			scheme = "http"
+		}
+		return scheme, hintHost
+	}
+	scheme := mdScheme
+	if scheme == "" {
+		scheme = "http"
+	}
+	localHost := ""
 	if pr, ok := peer.FromContext(ctx); ok && pr.LocalAddr != nil {
 		if host, _, err := net.SplitHostPort(pr.LocalAddr.String()); err == nil {
 			if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
-				proxyHost = net.JoinHostPort(host, httpPort)
+				localHost = net.JoinHostPort(host, httpPort)
 				if isTailnetHost(host) {
-					viaTailnet = true
+					return scheme, localHost
 				}
 			}
 		}
-	}
-	if viaTailnet {
-		return proxyScheme, proxyHost
 	}
 	serverHost := managers.Settings.GetString("server_host", "")
 	if serverHost == "" {
 		serverHost = os.Getenv("MYCELIUM_SERVER_HOST")
 	}
 	if serverHost != "" {
-		if host, scheme := splitServerHost(serverHost, httpPort); host != "" {
-			proxyHost = host
-			if scheme != "" {
-				proxyScheme = scheme
+		if host, sScheme := splitServerHost(serverHost, httpPort); host != "" {
+			if sScheme != "" {
+				scheme = sScheme
 			}
+			return scheme, host
 		}
 	}
-	return proxyScheme, proxyHost
+	if localHost != "" {
+		return scheme, localHost
+	}
+	return scheme, "127.0.0.1:" + httpPort
 }
 
 // mintProxyURL builds the signed /proxy URL of a resolved stream: the
