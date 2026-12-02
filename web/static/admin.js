@@ -2184,7 +2184,7 @@ async function inviteNew() {
             : html`<p class="muted">${tr('Senza token, il link di accesso lo crei tu: nella console di Tailscale apri <i>Machines</i>, sul server <b>{name}</b> scegli <i>Share…</i> e copia il link.', { name: esc(d.hostname || 'mycelium') })}</p>
                 ${d.console_url ? html`<a class="btn btn-ghost btn-sm" href="${d.console_url}" target="_blank" rel="noopener noreferrer">${icon('link')}${t('Apri la console')}</a>` : ''}`,
         fields: [
-            { name: 'label', label: t('Per chi è'), placeholder: t('es. Marco'), maxlength: 40 },
+            { name: 'label', label: t('Per chi è'), placeholder: t('es. Fratello'), maxlength: 40 },
             ...(auto ? [] : [{ name: 'share_url', label: t('Link di accesso al server'), mono: true, placeholder: 'https://login.tailscale.com/…',
                 hint: t('Vuoto se la persona è già nella tua rete, o la aggiungi tu.') }]),
             { name: 'days', label: t('Il codice vale per (giorni)'), type: 'number', value: 7, inputmode: 'numeric' },
