@@ -34,6 +34,7 @@ CREATE TABLE watch_history (
 	logo_url TEXT NOT NULL DEFAULT '',
 	season_number INTEGER NOT NULL DEFAULT 0,
 	episode_number INTEGER NOT NULL DEFAULT 0,
+	episode_numbering INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (client_id, provider_id, playable_id)
 );
 `
@@ -159,10 +160,10 @@ func TestUpsertProgress_ReplacesSeriesEntryAtomically(t *testing.T) {
 
 	const clientID, providerID, parentID = "client1", "prov1", "series1"
 
-	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 0, nil, "", 0, 0, 0); err != nil {
+	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 0, nil, "", 0, 0, 0, 0); err != nil {
 		t.Fatalf("first UpsertProgress: %v", err)
 	}
-	if err := m.UpsertProgress(clientID, providerID, "ep2", parentID, "Series", "Ep2", "poster2", 200, 1000, 0, nil, "", 0, 0, 0); err != nil {
+	if err := m.UpsertProgress(clientID, providerID, "ep2", parentID, "Series", "Ep2", "poster2", 200, 1000, 0, nil, "", 0, 0, 0, 0); err != nil {
 		t.Fatalf("second UpsertProgress: %v", err)
 	}
 
@@ -204,11 +205,11 @@ func TestUpsertProgress_RollsBackOnInsertFailure(t *testing.T) {
 
 	const clientID, providerID, parentID = "client1", "prov1", "series1"
 
-	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 0, nil, "", 0, 0, 0); err != nil {
+	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 0, nil, "", 0, 0, 0, 0); err != nil {
 		t.Fatalf("initial UpsertProgress: %v", err)
 	}
 
-	err := m.UpsertProgress(clientID, providerID, "ep2", parentID, "Series", "FAIL_TRIGGER", "poster2", 200, 1000, 0, nil, "", 0, 0, 0)
+	err := m.UpsertProgress(clientID, providerID, "ep2", parentID, "Series", "FAIL_TRIGGER", "poster2", 200, 1000, 0, nil, "", 0, 0, 0, 0)
 	if err == nil {
 		t.Fatal("expected UpsertProgress to fail when the insert trigger aborts, got nil error")
 	}
@@ -266,7 +267,7 @@ func TestUpdateProgressPosition_UpdatesPositionOnly(t *testing.T) {
 	m := NewDBManager(db)
 
 	const clientID, providerID, parentID = "client1", "prov1", "series1"
-	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 4.5, []string{"Drama"}, "The plot.", 2024, 0, 0); err != nil {
+	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 4.5, []string{"Drama"}, "The plot.", 2024, 0, 0, 0); err != nil {
 		t.Fatalf("seed UpsertProgress: %v", err)
 	}
 
@@ -304,7 +305,7 @@ func TestUpdateProgressPosition_UpdatesPositionOnly(t *testing.T) {
 func TestUpdateProgressPosition_NeverOverridesFreshClientPosition(t *testing.T) {
 	db := newTestDB(t, "")
 	m := NewDBManager(db)
-	if err := m.UpsertProgress("c", "p", "ep1", "", "", "Ep1", "", 120, 1440, 0, nil, "", 0, 0, 0); err != nil {
+	if err := m.UpsertProgress("c", "p", "ep1", "", "", "Ep1", "", 120, 1440, 0, nil, "", 0, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.UpdateProgressPosition("c", "p", "ep1", 1400, 1440); err != nil {
@@ -331,11 +332,11 @@ func TestUpsertProgress_SeasonEpisodeKeepIfZero(t *testing.T) {
 	m := NewDBManager(db)
 
 	const clientID, providerID, parentID = "client1", "prov1", "series1"
-	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 0, nil, "", 0, 2, 5); err != nil {
+	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "Ep1", "poster1", 100, 1000, 0, nil, "", 0, 2, 5, 0); err != nil {
 		t.Fatalf("seed UpsertProgress: %v", err)
 	}
 	// Same episode, position-only heartbeat — season/episode both 0.
-	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "", "", 300, 1000, 0, nil, "", 0, 0, 0); err != nil {
+	if err := m.UpsertProgress(clientID, providerID, "ep1", parentID, "Series", "", "", 300, 1000, 0, nil, "", 0, 0, 0, 0); err != nil {
 		t.Fatalf("heartbeat UpsertProgress: %v", err)
 	}
 
@@ -350,6 +351,48 @@ func TestUpsertProgress_SeasonEpisodeKeepIfZero(t *testing.T) {
 	}
 }
 
+// TestUpsertProgress_EpisodeNumberingKeepIfUnspecified: the series'
+// numbering is stored, returned by GetContinueWatching, and an UNSPECIFIED
+// (0) update — an older client, or a heartbeat — never blanks it; a known
+// value replaces it.
+func TestUpsertProgress_EpisodeNumberingKeepIfUnspecified(t *testing.T) {
+	db := newTestDB(t, "")
+	m := NewDBManager(db)
+
+	const clientID, providerID, parentID = "client1", "prov1", "series1"
+	const absolute, seasonal = 2, 1
+	if err := m.UpsertProgress(clientID, providerID, "ep350", parentID, "Serie lunga", "Ep350", "p", 100, 1000, 0, nil, "", 0, 4, 350, absolute); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := m.UpsertProgress(clientID, providerID, "ep350", parentID, "", "", "", 300, 1000, 0, nil, "", 0, 0, 0, 0); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	got := func() WatchHistoryEntry {
+		t.Helper()
+		es, err := m.GetContinueWatching(clientID, 10)
+		if err != nil || len(es) != 1 {
+			t.Fatalf("GetContinueWatching = %v, %v", es, err)
+		}
+		return es[0]
+	}
+	if e := got(); e.EpisodeNumbering != absolute || e.SeasonNumber != 4 || e.EpisodeNumber != 350 {
+		t.Fatalf("after heartbeat: numbering=%d S%d E%d, want 2 S4 E350", e.EpisodeNumbering, e.SeasonNumber, e.EpisodeNumber)
+	}
+	// The next episode of the series replaces the row and keeps its own value.
+	if err := m.UpsertProgress(clientID, providerID, "ep351", parentID, "Serie lunga", "Ep351", "p", 10, 1000, 0, nil, "", 0, 4, 351, 0); err != nil {
+		t.Fatalf("next episode: %v", err)
+	}
+	if e := got(); e.PlayableID != "ep351" || e.EpisodeNumbering != 0 {
+		t.Fatalf("new row from an old client: id=%s numbering=%d, want ep351 0", e.PlayableID, e.EpisodeNumbering)
+	}
+	if err := m.UpsertProgress(clientID, providerID, "ep351", parentID, "", "", "", 20, 1000, 0, nil, "", 0, 0, 0, seasonal); err != nil {
+		t.Fatalf("known value: %v", err)
+	}
+	if e := got(); e.EpisodeNumbering != seasonal {
+		t.Fatalf("numbering=%d, want 1 (a known value replaces)", e.EpisodeNumbering)
+	}
+}
+
 // TestUpsertProgress_MovieHasNoSeasonEpisode verifies a movie (season=0,
 // episode=0 from the client, since it's never episodic) stores 0/0, not some
 // stale value from an unrelated previous row — the primary key already keeps
@@ -358,7 +401,7 @@ func TestUpsertProgress_MovieHasNoSeasonEpisode(t *testing.T) {
 	db := newTestDB(t, "")
 	m := NewDBManager(db)
 
-	if err := m.UpsertProgress("client1", "prov1", "movie1", "", "", "Movie", "poster1", 100, 1000, 0, nil, "", 0, 0, 0); err != nil {
+	if err := m.UpsertProgress("client1", "prov1", "movie1", "", "", "Movie", "poster1", 100, 1000, 0, nil, "", 0, 0, 0, 0); err != nil {
 		t.Fatalf("UpsertProgress: %v", err)
 	}
 

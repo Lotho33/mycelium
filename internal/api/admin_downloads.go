@@ -58,13 +58,15 @@ func listDownloadsAdmin(w http.ResponseWriter, r *http.Request) {
 		MediaID  string `json:"media_id"`
 		Poster   string `json:"poster"`
 		FileURL  string `json:"file_url"`
+		// gen.EpisodeNumbering: 2 = absolute ("E350", season = block index).
+		Numbering int32 `json:"episode_numbering"`
 	}
 	rows := []row{}
 	for _, in := range downloads.M.ListAll() {
 		rows = append(rows, row{in.ID, in.Title, in.SeriesTitle, in.Season, in.Episode, in.PluginID,
 			in.Status, in.Error, in.Progress, in.QualityLabel, in.FileBytes, in.EstimatedBytes,
 			in.CreatedAt, in.ScheduledFor, in.ExpiresAt, in.Shared, in.UpgradePending, in.Fetched, in.Owner,
-			in.ParentID, in.MediaID, in.Poster, in.FilePath})
+			in.ParentID, in.MediaID, in.Poster, in.FilePath, in.Numbering})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":         true,

@@ -656,7 +656,7 @@ func (h *MediaHandler) UpdateProgress(ctx context.Context, req *gen.ProgressRequ
 		req.NavigationContext, req.Title, req.Poster,
 		float64(req.CurrentPosition), float64(req.TotalDuration),
 		req.Rating, req.Genres, req.Plot, req.Year,
-		req.SeasonNumber, req.EpisodeNumber,
+		req.SeasonNumber, req.EpisodeNumber, int32(req.EpisodeNumbering),
 	)
 	if err != nil {
 		// A real error, not Ok=false: clients only look at the RPC outcome.
@@ -749,6 +749,7 @@ func (h *MediaHandler) GetContinueWatching(ctx context.Context, req *gen.Continu
 			Year:              e.Year,
 			SeasonNumber:      e.SeasonNumber,
 			EpisodeNumber:     e.EpisodeNumber,
+			EpisodeNumbering:  gen.EpisodeNumbering(e.EpisodeNumbering),
 		})
 	}
 	return &gen.ContinueWatchingResponse{Items: items}, nil

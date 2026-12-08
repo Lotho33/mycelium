@@ -75,7 +75,14 @@ DROP TABLE IF EXISTS downloads;
 DROP TABLE IF EXISTS plugin_quality_stats;`
 
 func ensureSchema() error {
-	_, err := managers.DB.Exec(schema)
+	if _, err := managers.DB.Exec(schema); err != nil {
+		return err
+	}
+	// Added after the table first shipped: gen.EpisodeNumbering, 0 = unknown.
+	_, err := managers.DB.Exec(`ALTER TABLE dl_items ADD COLUMN episode_numbering INTEGER NOT NULL DEFAULT 0`)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		err = nil
+	}
 	return err
 }
 
@@ -162,16 +169,17 @@ type item struct {
 	MediaID, ParentID, Title, SeriesTitle string
 	Poster                                string
 	Season, Episode                       int32
+	Numbering                             int32 // gen.EpisodeNumbering
 	CreatedAt, FetchedAt                  int64
 }
 
 const itemCols = `download_id, blob_id, owner_id, device_id, media_id, parent_id, title, series_title,
-	poster, season_number, episode_number, created_at, fetched_at`
+	poster, season_number, episode_number, episode_numbering, created_at, fetched_at`
 
 func scanItem(sc interface{ Scan(...any) error }) (*item, error) {
 	var it item
 	err := sc.Scan(&it.ID, &it.BlobID, &it.Owner, &it.Device, &it.MediaID, &it.ParentID, &it.Title,
-		&it.SeriesTitle, &it.Poster, &it.Season, &it.Episode, &it.CreatedAt, &it.FetchedAt)
+		&it.SeriesTitle, &it.Poster, &it.Season, &it.Episode, &it.Numbering, &it.CreatedAt, &it.FetchedAt)
 	return &it, err
 }
 
@@ -212,6 +220,7 @@ type Info struct {
 	ID, PluginID, StreamID, MediaID, ParentID string
 	Title, SeriesTitle, Poster                string
 	Season, Episode                           int32
+	Numbering                                 int32 // gen.EpisodeNumbering
 	Status, Error                             string
 	Progress                                  float64
 	EstimatedBytes, FileBytes                 int64
@@ -236,7 +245,8 @@ func (m *Manager) info(it *item, b *blob) *Info {
 	in := &Info{
 		ID: it.ID, PluginID: b.PluginID, StreamID: b.StreamID, MediaID: it.MediaID, ParentID: it.ParentID,
 		Title: it.Title, SeriesTitle: it.SeriesTitle, Poster: it.Poster, Season: it.Season, Episode: it.Episode,
-		Status: b.Status, Error: b.Error, Progress: b.Progress, EstimatedBytes: b.EstimatedBytes,
+		Numbering: it.Numbering,
+		Status:    b.Status, Error: b.Error, Progress: b.Progress, EstimatedBytes: b.EstimatedBytes,
 		FileBytes: b.FileBytes, QualityLabel: b.QualityLabel, AudioLangs: splitList(b.AudioLangs),
 		SubLangs: splitList(b.SubLangs), CreatedAt: it.CreatedAt, ScheduledFor: b.ScheduledFor,
 		CompletedAt: b.CompletedAt, DurationSec: b.DurationSec,

@@ -502,6 +502,7 @@ type ItemMeta struct {
 	StreamID, MediaID, ParentID, Title string
 	SeriesTitle, Poster                string
 	SeasonNumber, EpisodeNumber        int32
+	EpisodeNumbering                   int32 // gen.EpisodeNumbering of the series
 }
 
 // clamped bounds the client-supplied strings: they end up in the DB, in the
@@ -738,9 +739,10 @@ func (m *Manager) createItem(owner, device, pluginID string, meta ItemMeta, c ch
 
 	id := newID()
 	_, err = managers.DB.Exec(`INSERT INTO dl_items(download_id, blob_id, owner_id, device_id, media_id, parent_id,
-		title, series_title, poster, season_number, episode_number, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		title, series_title, poster, season_number, episode_number, episode_numbering, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, b.ID, owner, device, meta.MediaID, meta.ParentID, meta.Title, meta.SeriesTitle, meta.Poster,
-		meta.SeasonNumber, meta.EpisodeNumber, now.Unix())
+		meta.SeasonNumber, meta.EpisodeNumber, meta.EpisodeNumbering, now.Unix())
 	if err != nil {
 		return nil, err
 	}

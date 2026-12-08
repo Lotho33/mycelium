@@ -79,11 +79,18 @@ func fileVersion(fi os.FileInfo) string {
 
 var unsafeName = regexp.MustCompile(`[^\p{L}\p{N} ._()-]+`)
 
+// numberingAbsolute is gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE.
+const numberingAbsolute = 2
+
 func downloadFileName(it *item) string {
 	name := it.Title
 	if it.SeriesTitle != "" {
 		name = it.SeriesTitle
-		if it.Season > 0 && it.Episode > 0 {
+		switch {
+		case it.Numbering == numberingAbsolute && it.Episode > 0:
+			// The season is only a block of episodes: "Serie lunga E350".
+			name += " E" + pad2(it.Episode)
+		case it.Season > 0 && it.Episode > 0:
 			name += " S" + pad2(it.Season) + "E" + pad2(it.Episode)
 		}
 		if it.Title != "" && it.Title != it.SeriesTitle {

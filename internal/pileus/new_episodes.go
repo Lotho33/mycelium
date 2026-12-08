@@ -131,7 +131,7 @@ func fetchLatestEpisode(ctx context.Context, pluginID, seriesID string) (*gen.La
 	if json.Unmarshal(b, &lm) != nil {
 		return nil, nil
 	}
-	return lm.LatestEpisode.proto(), seriesCard(lm, seriesID)
+	return lm.LatestEpisode.proto(lm.seriesNumbering()), seriesCard(lm, seriesID)
 }
 
 // seriesCard: the card of a series from its details, for the "new episode"
@@ -211,6 +211,8 @@ func newEpisodesFor(owner string, now time.Time) ([]*gen.NewEpisode, error) {
 					it.PosterUrl = f.poster
 				}
 				ne.Item = it
+				// The card keeps the series' numbering from the same check.
+				ne.EpisodeNumbering = it.EpisodeNumbering
 			}
 		}
 		out = append(out, ne)

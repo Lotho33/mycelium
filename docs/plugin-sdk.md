@@ -196,6 +196,37 @@ The server compares it with where each profile following the series got to,
 to flag a new episode on their lists. Leave it out when unknown; never fetch
 anything extra just for it.
 
+#### Episode numbering
+
+A series says how it numbers its episodes with `episode_numbering`:
+
+- `"seasonal"`: `episode_number` restarts in each season (clients show
+  "S2 · E5").
+- `"absolute"`: `episode_number` counts from the series' first episode and
+  `season_number` is only the index of a block of episodes (clients show
+  "Ep. 350"). Typical of long anime.
+- left out: the client keeps its own rule (today's behaviour).
+
+Set it in `get_details` of the series and on everything that carries an
+episode number shown on its own: episode rows (`browse`), episode details,
+cards with `episode_number` (e.g. a "new episodes" row) and calendar
+releases. The server keeps it with the profile's progress and new episodes.
+
+With `"absolute"`, page a long series with seasons of kind
+`"episode_range"`: `number` stays the block's index (1, 2, 3…, the same value
+as the episodes' `season_number`), `first_episode`/`last_episode` its range.
+
+```lua
+episode_numbering = "absolute",
+seasons = {
+  { number = 1, label = "Ep. 1–100",   id = "grp:1-100",   kind = "episode_range", first_episode = 1,   last_episode = 100 },
+  { number = 2, label = "Ep. 101–155", id = "grp:101-155", kind = "episode_range", first_episode = 101, last_episode = 155 },
+},
+```
+
+A season without `kind` is a real season (`"season"`). Seasons of kind
+`"episode_range"` without `episode_numbering` imply `"absolute"`.
+
 `extra` is opaque to mycelium and reaches the client as is, on catalog items
 and on episode rows (`browse` results with `media_type = "episode"`). On an
 episode, `extra.lang` names its language versions: `""` / `"both"` (nothing

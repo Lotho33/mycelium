@@ -269,6 +269,30 @@ Card badges from plugins (`CatalogItem.badge`): `"new"` (added recently),
 the number shown is `rank` when > 0, else the card's place; at most 10 cards,
 no further pages.
 
+## Episode numbering (`episode_numbering`, `SeasonInfo.kind`)
+
+`SeriesDetails.episode_numbering` says how to label an episode:
+
+| value | label | `season_number` is |
+|---|---|---|
+| `SEASONAL` | "S2 · E5" | the season |
+| `ABSOLUTE` | "Ep. 350" | the index of a block of episodes |
+| `UNSPECIFIED` | client's own rule (older servers/plugins) | — |
+
+The same field rides on everything that shows an episode number without the
+details at hand: `CatalogItem` (episode cards, calendar items, series cards),
+`EpisodeInfo`, `EpisodeDetails`, `LatestEpisode`, `NewEpisode` (from the
+series' last check), `ContinueWatchingItem` (as last sent with
+`ProgressRequest`), `DownloadInfo` (as sent with `CreateDownload(s)`). Send
+the series' value in `ProgressRequest.episode_numbering` and
+`CreateDownloadRequest`/`CreateDownloadItem.episode_numbering`; UNSPECIFIED
+never overwrites a stored value.
+
+With `ABSOLUTE`, `SeasonInfo.kind = EPISODE_RANGE` and
+`first_episode`/`last_episode` describe each block ("Ep. 1–100"); `number`
+stays the block index (1, 2, 3…), so moving to the next block works as with
+seasons.
+
 ## Release calendar (`GetCalendar`)
 
 `GetCalendar(from, to, plugin_id?, followed_only?)`: releases between two

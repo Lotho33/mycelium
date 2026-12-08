@@ -21,6 +21,119 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// EpisodeNumbering says how a series counts its episodes, so a client can
+// label them without guessing. Set by the plugin on the series (details) and
+// carried by everything that shows an episode number on its own (cards,
+// continue watching, new episodes, downloads).
+//
+//	SEASONAL: episode_number restarts in each season — "S2 · E5".
+//	ABSOLUTE: episode_number counts from the first episode of the series and
+//	  season_number is only the index of a block of episodes (SeasonInfo of
+//	  kind EPISODE_RANGE), not a season: show "Ep. 350", not "S4 · E350".
+//	UNSPECIFIED: the plugin didn't say (older servers and plugins): the
+//	  client keeps its own rule.
+type EpisodeNumbering int32
+
+const (
+	EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED EpisodeNumbering = 0
+	EpisodeNumbering_EPISODE_NUMBERING_SEASONAL    EpisodeNumbering = 1
+	EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE    EpisodeNumbering = 2
+)
+
+// Enum value maps for EpisodeNumbering.
+var (
+	EpisodeNumbering_name = map[int32]string{
+		0: "EPISODE_NUMBERING_UNSPECIFIED",
+		1: "EPISODE_NUMBERING_SEASONAL",
+		2: "EPISODE_NUMBERING_ABSOLUTE",
+	}
+	EpisodeNumbering_value = map[string]int32{
+		"EPISODE_NUMBERING_UNSPECIFIED": 0,
+		"EPISODE_NUMBERING_SEASONAL":    1,
+		"EPISODE_NUMBERING_ABSOLUTE":    2,
+	}
+)
+
+func (x EpisodeNumbering) Enum() *EpisodeNumbering {
+	p := new(EpisodeNumbering)
+	*p = x
+	return p
+}
+
+func (x EpisodeNumbering) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (EpisodeNumbering) Descriptor() protoreflect.EnumDescriptor {
+	return file_media_proto_enumTypes[0].Descriptor()
+}
+
+func (EpisodeNumbering) Type() protoreflect.EnumType {
+	return &file_media_proto_enumTypes[0]
+}
+
+func (x EpisodeNumbering) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use EpisodeNumbering.Descriptor instead.
+func (EpisodeNumbering) EnumDescriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{0}
+}
+
+// SeasonKind: what a SeasonInfo stands for.
+//
+//	SEASON: a real season (the default).
+//	EPISODE_RANGE: a block of episodes of a series numbered ABSOLUTE
+//	  (first_episode..last_episode), used to page a long series. Its number
+//	  is still the block's index (1, 2, 3…), the same value the episodes'
+//	  season_number carries.
+type SeasonKind int32
+
+const (
+	SeasonKind_SEASON_KIND_SEASON        SeasonKind = 0
+	SeasonKind_SEASON_KIND_EPISODE_RANGE SeasonKind = 1
+)
+
+// Enum value maps for SeasonKind.
+var (
+	SeasonKind_name = map[int32]string{
+		0: "SEASON_KIND_SEASON",
+		1: "SEASON_KIND_EPISODE_RANGE",
+	}
+	SeasonKind_value = map[string]int32{
+		"SEASON_KIND_SEASON":        0,
+		"SEASON_KIND_EPISODE_RANGE": 1,
+	}
+)
+
+func (x SeasonKind) Enum() *SeasonKind {
+	p := new(SeasonKind)
+	*p = x
+	return p
+}
+
+func (x SeasonKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SeasonKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_media_proto_enumTypes[1].Descriptor()
+}
+
+func (SeasonKind) Type() protoreflect.EnumType {
+	return &file_media_proto_enumTypes[1]
+}
+
+func (x SeasonKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SeasonKind.Descriptor instead.
+func (SeasonKind) EnumDescriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{1}
+}
+
 // CatalogItem is the lightweight tile object used in catalog/search/browse.
 // Rich per-type metadata lives in DetailsResponse.details (oneof typed messages).
 // Lua plugins must return JSON with these exact field names.
@@ -57,9 +170,11 @@ type CatalogItem struct {
 	// A label for the card. Documented values: "new" (added recently),
 	// "new_episode" (a new episode came out recently). Clients ignore values
 	// they don't know.
-	Badge         string `protobuf:"bytes,20,opt,name=badge,proto3" json:"badge,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Badge string `protobuf:"bytes,20,opt,name=badge,proto3" json:"badge,omitempty"`
+	// For an episode, or a series card: see EpisodeNumbering.
+	EpisodeNumbering EpisodeNumbering `protobuf:"varint,21,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CatalogItem) Reset() {
@@ -232,6 +347,13 @@ func (x *CatalogItem) GetBadge() string {
 	return ""
 }
 
+func (x *CatalogItem) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
+}
+
 // LogoMeta describes a logo_url image, measured by the core the first time
 // the URL goes out (in the background: until then the field is unset, and a
 // later response carries it). Clients use it to decide whether the logo
@@ -372,9 +494,10 @@ type EpisodeInfo struct {
 	ParentId      string                 `protobuf:"bytes,11,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"` // season directory_id
 	// Same convention as CatalogItem.extra. "lang": the language versions of
 	// this episode — "" / "both" (nothing to flag), "ita", "jap", "eng".
-	Extra         map[string]string `protobuf:"bytes,12,rep,name=extra,proto3" json:"extra,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Extra            map[string]string `protobuf:"bytes,12,rep,name=extra,proto3" json:"extra,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	EpisodeNumbering EpisodeNumbering  `protobuf:"varint,13,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *EpisodeInfo) Reset() {
@@ -491,17 +614,29 @@ func (x *EpisodeInfo) GetExtra() map[string]string {
 	return nil
 }
 
+func (x *EpisodeInfo) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
+}
+
 // SeasonInfo lives inside SeriesDetails.
 type SeasonInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Number        int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	DirectoryId   string                 `protobuf:"bytes,3,opt,name=directory_id,json=directoryId,proto3" json:"directory_id,omitempty"`
-	PosterUrl     string                 `protobuf:"bytes,4,opt,name=poster_url,json=posterUrl,proto3" json:"poster_url,omitempty"`
-	Year          int32                  `protobuf:"varint,5,opt,name=year,proto3" json:"year,omitempty"`
-	EpisodeCount  int32                  `protobuf:"varint,6,opt,name=episode_count,json=episodeCount,proto3" json:"episode_count,omitempty"`
-	Overview      string                 `protobuf:"bytes,7,opt,name=overview,proto3" json:"overview,omitempty"`              // season synopsis
-	AirDate       string                 `protobuf:"bytes,8,opt,name=air_date,json=airDate,proto3" json:"air_date,omitempty"` // "YYYY-MM-DD"
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Number       int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	Label        string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	DirectoryId  string                 `protobuf:"bytes,3,opt,name=directory_id,json=directoryId,proto3" json:"directory_id,omitempty"`
+	PosterUrl    string                 `protobuf:"bytes,4,opt,name=poster_url,json=posterUrl,proto3" json:"poster_url,omitempty"`
+	Year         int32                  `protobuf:"varint,5,opt,name=year,proto3" json:"year,omitempty"`
+	EpisodeCount int32                  `protobuf:"varint,6,opt,name=episode_count,json=episodeCount,proto3" json:"episode_count,omitempty"`
+	Overview     string                 `protobuf:"bytes,7,opt,name=overview,proto3" json:"overview,omitempty"`              // season synopsis
+	AirDate      string                 `protobuf:"bytes,8,opt,name=air_date,json=airDate,proto3" json:"air_date,omitempty"` // "YYYY-MM-DD"
+	Kind         SeasonKind             `protobuf:"varint,9,opt,name=kind,proto3,enum=mycelium.SeasonKind" json:"kind,omitempty"`
+	// EPISODE_RANGE: the first and last episode of the block (absolute
+	// numbers, inclusive); 0 when unknown. Unset for a real season.
+	FirstEpisode  int32 `protobuf:"varint,10,opt,name=first_episode,json=firstEpisode,proto3" json:"first_episode,omitempty"`
+	LastEpisode   int32 `protobuf:"varint,11,opt,name=last_episode,json=lastEpisode,proto3" json:"last_episode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -590,6 +725,27 @@ func (x *SeasonInfo) GetAirDate() string {
 		return x.AirDate
 	}
 	return ""
+}
+
+func (x *SeasonInfo) GetKind() SeasonKind {
+	if x != nil {
+		return x.Kind
+	}
+	return SeasonKind_SEASON_KIND_SEASON
+}
+
+func (x *SeasonInfo) GetFirstEpisode() int32 {
+	if x != nil {
+		return x.FirstEpisode
+	}
+	return 0
+}
+
+func (x *SeasonInfo) GetLastEpisode() int32 {
+	if x != nil {
+		return x.LastEpisode
+	}
+	return 0
 }
 
 type CatalogRequest struct {
@@ -1243,12 +1399,13 @@ func (x *MovieDetails) GetLogoMeta() *LogoMeta {
 }
 
 type LatestEpisode struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SeasonNumber  int32                  `protobuf:"varint,1,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
-	EpisodeNumber int32                  `protobuf:"varint,2,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
-	AirDate       string                 `protobuf:"bytes,3,opt,name=air_date,json=airDate,proto3" json:"air_date,omitempty"` // ISO 8601 date, when known
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	SeasonNumber     int32                  `protobuf:"varint,1,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
+	EpisodeNumber    int32                  `protobuf:"varint,2,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
+	AirDate          string                 `protobuf:"bytes,3,opt,name=air_date,json=airDate,proto3" json:"air_date,omitempty"`                                                            // ISO 8601 date, when known
+	EpisodeNumbering EpisodeNumbering       `protobuf:"varint,4,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"` // the series' (SeriesDetails.episode_numbering)
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *LatestEpisode) Reset() {
@@ -1302,6 +1459,13 @@ func (x *LatestEpisode) GetAirDate() string {
 	return ""
 }
 
+func (x *LatestEpisode) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
+}
+
 type SeriesDetails struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Plot           string                 `protobuf:"bytes,1,opt,name=plot,proto3" json:"plot,omitempty"`
@@ -1323,8 +1487,11 @@ type SeriesDetails struct {
 	// The latest episode out (unset when the plugin doesn't say): lets the
 	// server tell a profile following the series that a new one is there.
 	LatestEpisode *LatestEpisode `protobuf:"bytes,17,opt,name=latest_episode,json=latestEpisode,proto3" json:"latest_episode,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// How the episodes are numbered (see EpisodeNumbering). With ABSOLUTE the
+	// seasons are blocks of episodes (SeasonInfo.kind EPISODE_RANGE).
+	EpisodeNumbering EpisodeNumbering `protobuf:"varint,18,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SeriesDetails) Reset() {
@@ -1476,21 +1643,29 @@ func (x *SeriesDetails) GetLatestEpisode() *LatestEpisode {
 	return nil
 }
 
+func (x *SeriesDetails) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
+}
+
 type EpisodeDetails struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Plot          string                 `protobuf:"bytes,1,opt,name=plot,proto3" json:"plot,omitempty"`
-	Year          int32                  `protobuf:"varint,2,opt,name=year,proto3" json:"year,omitempty"`
-	ThumbnailUrl  string                 `protobuf:"bytes,3,opt,name=thumbnail_url,json=thumbnailUrl,proto3" json:"thumbnail_url,omitempty"`
-	AirDate       string                 `protobuf:"bytes,4,opt,name=air_date,json=airDate,proto3" json:"air_date,omitempty"`
-	Duration      int32                  `protobuf:"varint,5,opt,name=duration,proto3" json:"duration,omitempty"` // minutes
-	Vote          float64                `protobuf:"fixed64,6,opt,name=vote,proto3" json:"vote,omitempty"`
-	EpisodeNumber int32                  `protobuf:"varint,7,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
-	SeasonNumber  int32                  `protobuf:"varint,8,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
-	ShowId        string                 `protobuf:"bytes,9,opt,name=show_id,json=showId,proto3" json:"show_id,omitempty"`
-	GuestStars    []string               `protobuf:"bytes,10,rep,name=guest_stars,json=guestStars,proto3" json:"guest_stars,omitempty"`
-	Directors     []string               `protobuf:"bytes,11,rep,name=directors,proto3" json:"directors,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Plot             string                 `protobuf:"bytes,1,opt,name=plot,proto3" json:"plot,omitempty"`
+	Year             int32                  `protobuf:"varint,2,opt,name=year,proto3" json:"year,omitempty"`
+	ThumbnailUrl     string                 `protobuf:"bytes,3,opt,name=thumbnail_url,json=thumbnailUrl,proto3" json:"thumbnail_url,omitempty"`
+	AirDate          string                 `protobuf:"bytes,4,opt,name=air_date,json=airDate,proto3" json:"air_date,omitempty"`
+	Duration         int32                  `protobuf:"varint,5,opt,name=duration,proto3" json:"duration,omitempty"` // minutes
+	Vote             float64                `protobuf:"fixed64,6,opt,name=vote,proto3" json:"vote,omitempty"`
+	EpisodeNumber    int32                  `protobuf:"varint,7,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
+	SeasonNumber     int32                  `protobuf:"varint,8,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
+	ShowId           string                 `protobuf:"bytes,9,opt,name=show_id,json=showId,proto3" json:"show_id,omitempty"`
+	GuestStars       []string               `protobuf:"bytes,10,rep,name=guest_stars,json=guestStars,proto3" json:"guest_stars,omitempty"`
+	Directors        []string               `protobuf:"bytes,11,rep,name=directors,proto3" json:"directors,omitempty"`
+	EpisodeNumbering EpisodeNumbering       `protobuf:"varint,12,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *EpisodeDetails) Reset() {
@@ -1598,6 +1773,13 @@ func (x *EpisodeDetails) GetDirectors() []string {
 		return x.Directors
 	}
 	return nil
+}
+
+func (x *EpisodeDetails) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }
 
 type LiveDetails struct {
@@ -2800,8 +2982,11 @@ type ProgressRequest struct {
 	// means "not an episode" unambiguously on the read side too).
 	SeasonNumber  int32 `protobuf:"varint,13,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
 	EpisodeNumber int32 `protobuf:"varint,14,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The series' SeriesDetails.episode_numbering. Same merge-on-conflict
+	// rule: UNSPECIFIED leaves the stored value untouched.
+	EpisodeNumbering EpisodeNumbering `protobuf:"varint,15,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ProgressRequest) Reset() {
@@ -2930,6 +3115,13 @@ func (x *ProgressRequest) GetEpisodeNumber() int32 {
 		return x.EpisodeNumber
 	}
 	return 0
+}
+
+func (x *ProgressRequest) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }
 
 type ProgressResponse struct {
@@ -3303,9 +3495,11 @@ type ContinueWatchingItem struct {
 	EpisodeNumber     int32                  `protobuf:"varint,15,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
 	// "new_episode" when the series got an episode after this profile last
 	// watched it (see GetNewEpisodes); empty otherwise.
-	Badge         string `protobuf:"bytes,16,opt,name=badge,proto3" json:"badge,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Badge string `protobuf:"bytes,16,opt,name=badge,proto3" json:"badge,omitempty"`
+	// As last sent with ProgressRequest; UNSPECIFIED when never sent.
+	EpisodeNumbering EpisodeNumbering `protobuf:"varint,17,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ContinueWatchingItem) Reset() {
@@ -3448,6 +3642,13 @@ func (x *ContinueWatchingItem) GetBadge() string {
 		return x.Badge
 	}
 	return ""
+}
+
+func (x *ContinueWatchingItem) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }
 
 type ContinueWatchingRequest struct {
@@ -4719,9 +4920,10 @@ type CreateDownloadRequest struct {
 	// If the file comes out below the quality this source usually reaches,
 	// try again in the recommended hours (up to 3 times) and replace it only
 	// with a better one.
-	UpgradeIfBetter bool `protobuf:"varint,15,opt,name=upgrade_if_better,json=upgradeIfBetter,proto3" json:"upgrade_if_better,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	UpgradeIfBetter  bool             `protobuf:"varint,15,opt,name=upgrade_if_better,json=upgradeIfBetter,proto3" json:"upgrade_if_better,omitempty"`
+	EpisodeNumbering EpisodeNumbering `protobuf:"varint,16,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"` // how to label season/episode
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CreateDownloadRequest) Reset() {
@@ -4859,22 +5061,30 @@ func (x *CreateDownloadRequest) GetUpgradeIfBetter() bool {
 	return false
 }
 
+func (x *CreateDownloadRequest) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
+}
+
 // CreateDownloads queues several streams of one plugin with the same
 // choices — e.g. a whole season. Ids are criteria (see CreateDownloadRequest),
 // so the variant/audio/subtitle ids taken from one episode's options apply
 // to every item. Each item still becomes its own download.
 type CreateDownloadItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	StreamId      string                 `protobuf:"bytes,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
-	MediaId       string                 `protobuf:"bytes,2,opt,name=media_id,json=mediaId,proto3" json:"media_id,omitempty"`
-	ParentId      string                 `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
-	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	SeriesTitle   string                 `protobuf:"bytes,5,opt,name=series_title,json=seriesTitle,proto3" json:"series_title,omitempty"`
-	Poster        string                 `protobuf:"bytes,6,opt,name=poster,proto3" json:"poster,omitempty"`
-	SeasonNumber  int32                  `protobuf:"varint,7,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
-	EpisodeNumber int32                  `protobuf:"varint,8,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	StreamId         string                 `protobuf:"bytes,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
+	MediaId          string                 `protobuf:"bytes,2,opt,name=media_id,json=mediaId,proto3" json:"media_id,omitempty"`
+	ParentId         string                 `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
+	Title            string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	SeriesTitle      string                 `protobuf:"bytes,5,opt,name=series_title,json=seriesTitle,proto3" json:"series_title,omitempty"`
+	Poster           string                 `protobuf:"bytes,6,opt,name=poster,proto3" json:"poster,omitempty"`
+	SeasonNumber     int32                  `protobuf:"varint,7,opt,name=season_number,json=seasonNumber,proto3" json:"season_number,omitempty"`
+	EpisodeNumber    int32                  `protobuf:"varint,8,opt,name=episode_number,json=episodeNumber,proto3" json:"episode_number,omitempty"`
+	EpisodeNumbering EpisodeNumbering       `protobuf:"varint,9,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CreateDownloadItem) Reset() {
@@ -4961,6 +5171,13 @@ func (x *CreateDownloadItem) GetEpisodeNumber() int32 {
 		return x.EpisodeNumber
 	}
 	return 0
+}
+
+func (x *CreateDownloadItem) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }
 
 type CreateDownloadsRequest struct {
@@ -5130,24 +5347,25 @@ type DownloadInfo struct {
 	// queued | scheduled | running | paused | completed | failed | canceled
 	// (paused: waiting while someone is watching something, see the server's
 	// "pause downloads while streaming" setting — it resumes by itself)
-	Status            string   `protobuf:"bytes,11,opt,name=status,proto3" json:"status,omitempty"`
-	Error             string   `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
-	Progress          float64  `protobuf:"fixed64,13,opt,name=progress,proto3" json:"progress,omitempty"` // 0..1
-	EstimatedBytes    int64    `protobuf:"varint,14,opt,name=estimated_bytes,json=estimatedBytes,proto3" json:"estimated_bytes,omitempty"`
-	FileBytes         int64    `protobuf:"varint,15,opt,name=file_bytes,json=fileBytes,proto3" json:"file_bytes,omitempty"` // bytes written so far / final size
-	QualityLabel      string   `protobuf:"bytes,16,opt,name=quality_label,json=qualityLabel,proto3" json:"quality_label,omitempty"`
-	AudioLanguages    []string `protobuf:"bytes,17,rep,name=audio_languages,json=audioLanguages,proto3" json:"audio_languages,omitempty"`
-	SubtitleLanguages []string `protobuf:"bytes,18,rep,name=subtitle_languages,json=subtitleLanguages,proto3" json:"subtitle_languages,omitempty"`
-	CreatedAt         int64    `protobuf:"varint,19,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`          // unix seconds
-	ScheduledFor      int64    `protobuf:"varint,20,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"` // 0 = as soon as possible
-	CompletedAt       int64    `protobuf:"varint,21,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
-	ExpiresAt         int64    `protobuf:"varint,22,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // 0 = kept until deleted
-	FileUrl           string   `protobuf:"bytes,23,opt,name=file_url,json=fileUrl,proto3" json:"file_url,omitempty"`        // when completed: signed URL, valid ~24 h (re-list to refresh)
-	DurationSec       float64  `protobuf:"fixed64,24,opt,name=duration_sec,json=durationSec,proto3" json:"duration_sec,omitempty"`
-	Container         string   `protobuf:"bytes,25,opt,name=container,proto3" json:"container,omitempty"`                                  // "mkv"
-	UpgradePending    bool     `protobuf:"varint,26,opt,name=upgrade_pending,json=upgradePending,proto3" json:"upgrade_pending,omitempty"` // will retry for a better quality in the recommended hours
-	Shared            bool     `protobuf:"varint,27,opt,name=shared,proto3" json:"shared,omitempty"`                                       // the same file also serves another profile's download
-	Fetched           bool     `protobuf:"varint,28,opt,name=fetched,proto3" json:"fetched,omitempty"`                                     // AckDownloadFetched was called for it
+	Status            string           `protobuf:"bytes,11,opt,name=status,proto3" json:"status,omitempty"`
+	Error             string           `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
+	Progress          float64          `protobuf:"fixed64,13,opt,name=progress,proto3" json:"progress,omitempty"` // 0..1
+	EstimatedBytes    int64            `protobuf:"varint,14,opt,name=estimated_bytes,json=estimatedBytes,proto3" json:"estimated_bytes,omitempty"`
+	FileBytes         int64            `protobuf:"varint,15,opt,name=file_bytes,json=fileBytes,proto3" json:"file_bytes,omitempty"` // bytes written so far / final size
+	QualityLabel      string           `protobuf:"bytes,16,opt,name=quality_label,json=qualityLabel,proto3" json:"quality_label,omitempty"`
+	AudioLanguages    []string         `protobuf:"bytes,17,rep,name=audio_languages,json=audioLanguages,proto3" json:"audio_languages,omitempty"`
+	SubtitleLanguages []string         `protobuf:"bytes,18,rep,name=subtitle_languages,json=subtitleLanguages,proto3" json:"subtitle_languages,omitempty"`
+	CreatedAt         int64            `protobuf:"varint,19,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`          // unix seconds
+	ScheduledFor      int64            `protobuf:"varint,20,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"` // 0 = as soon as possible
+	CompletedAt       int64            `protobuf:"varint,21,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	ExpiresAt         int64            `protobuf:"varint,22,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // 0 = kept until deleted
+	FileUrl           string           `protobuf:"bytes,23,opt,name=file_url,json=fileUrl,proto3" json:"file_url,omitempty"`        // when completed: signed URL, valid ~24 h (re-list to refresh)
+	DurationSec       float64          `protobuf:"fixed64,24,opt,name=duration_sec,json=durationSec,proto3" json:"duration_sec,omitempty"`
+	Container         string           `protobuf:"bytes,25,opt,name=container,proto3" json:"container,omitempty"`                                                                       // "mkv"
+	UpgradePending    bool             `protobuf:"varint,26,opt,name=upgrade_pending,json=upgradePending,proto3" json:"upgrade_pending,omitempty"`                                      // will retry for a better quality in the recommended hours
+	Shared            bool             `protobuf:"varint,27,opt,name=shared,proto3" json:"shared,omitempty"`                                                                            // the same file also serves another profile's download
+	Fetched           bool             `protobuf:"varint,28,opt,name=fetched,proto3" json:"fetched,omitempty"`                                                                          // AckDownloadFetched was called for it
+	EpisodeNumbering  EpisodeNumbering `protobuf:"varint,29,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"` // as sent when the download was created
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -5376,6 +5594,13 @@ func (x *DownloadInfo) GetFetched() bool {
 		return x.Fetched
 	}
 	return false
+}
+
+func (x *DownloadInfo) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }
 
 type ListDownloadsRequest struct {
@@ -5961,9 +6186,12 @@ type NewEpisode struct {
 	// The series' card as the plugin's details gave it at the last check
 	// (backdrop, plot, genres, logo), id = series_id, badge "new_episode".
 	// Absent until the series has been checked once with details.
-	Item          *CatalogItem `protobuf:"bytes,9,opt,name=item,proto3" json:"item,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Item *CatalogItem `protobuf:"bytes,9,opt,name=item,proto3" json:"item,omitempty"`
+	// The series' numbering as of the last check (also on item); UNSPECIFIED
+	// until a check with details has run.
+	EpisodeNumbering EpisodeNumbering `protobuf:"varint,10,opt,name=episode_numbering,json=episodeNumbering,proto3,enum=mycelium.EpisodeNumbering" json:"episode_numbering,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *NewEpisode) Reset() {
@@ -6057,6 +6285,13 @@ func (x *NewEpisode) GetItem() *CatalogItem {
 		return x.Item
 	}
 	return nil
+}
+
+func (x *NewEpisode) GetEpisodeNumbering() EpisodeNumbering {
+	if x != nil {
+		return x.EpisodeNumbering
+	}
+	return EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }
 
 type NewEpisodesResponse struct {
@@ -6322,7 +6557,7 @@ var File_media_proto protoreflect.FileDescriptor
 
 const file_media_proto_rawDesc = "" +
 	"\n" +
-	"\vmedia.proto\x12\bmycelium\"\xab\x05\n" +
+	"\vmedia.proto\x12\bmycelium\"\xf4\x05\n" +
 	"\vCatalogItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1d\n" +
@@ -6349,7 +6584,8 @@ const file_media_proto_rawDesc = "" +
 	"banner_url\x18\x11 \x01(\tR\tbannerUrl\x12/\n" +
 	"\tlogo_meta\x18\x12 \x01(\v2\x12.mycelium.LogoMetaR\blogoMeta\x12\x12\n" +
 	"\x04rank\x18\x13 \x01(\x05R\x04rank\x12\x14\n" +
-	"\x05badge\x18\x14 \x01(\tR\x05badge\x1a8\n" +
+	"\x05badge\x18\x14 \x01(\tR\x05badge\x12G\n" +
+	"\x11episode_numbering\x18\x15 \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\x1a8\n" +
 	"\n" +
 	"ExtraEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
@@ -6367,7 +6603,7 @@ const file_media_proto_rawDesc = "" +
 	"\bcoverage\x18\b \x01(\x02R\bcoverage\x12\x14\n" +
 	"\x05color\x18\t \x01(\rR\x05color\x12\x12\n" +
 	"\x04halo\x18\n" +
-	" \x01(\tR\x04halo\"\xab\x03\n" +
+	" \x01(\tR\x04halo\"\xf4\x03\n" +
 	"\vEpisodeInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12%\n" +
@@ -6381,11 +6617,12 @@ const file_media_proto_rawDesc = "" +
 	"\ashow_id\x18\n" +
 	" \x01(\tR\x06showId\x12\x1b\n" +
 	"\tparent_id\x18\v \x01(\tR\bparentId\x126\n" +
-	"\x05extra\x18\f \x03(\v2 .mycelium.EpisodeInfo.ExtraEntryR\x05extra\x1a8\n" +
+	"\x05extra\x18\f \x03(\v2 .mycelium.EpisodeInfo.ExtraEntryR\x05extra\x12G\n" +
+	"\x11episode_numbering\x18\r \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\x1a8\n" +
 	"\n" +
 	"ExtraEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xec\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xde\x02\n" +
 	"\n" +
 	"SeasonInfo\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x14\n" +
@@ -6396,7 +6633,11 @@ const file_media_proto_rawDesc = "" +
 	"\x04year\x18\x05 \x01(\x05R\x04year\x12#\n" +
 	"\repisode_count\x18\x06 \x01(\x05R\fepisodeCount\x12\x1a\n" +
 	"\boverview\x18\a \x01(\tR\boverview\x12\x19\n" +
-	"\bair_date\x18\b \x01(\tR\aairDate\"`\n" +
+	"\bair_date\x18\b \x01(\tR\aairDate\x12(\n" +
+	"\x04kind\x18\t \x01(\x0e2\x14.mycelium.SeasonKindR\x04kind\x12#\n" +
+	"\rfirst_episode\x18\n" +
+	" \x01(\x05R\ffirstEpisode\x12!\n" +
+	"\flast_episode\x18\v \x01(\x05R\vlastEpisode\"`\n" +
 	"\x0eCatalogRequest\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x1d\n" +
 	"\n" +
@@ -6449,11 +6690,12 @@ const file_media_proto_rawDesc = "" +
 	"\n" +
 	"fanart_url\x18\f \x01(\tR\tfanartUrl\x12\x19\n" +
 	"\blogo_url\x18\r \x01(\tR\alogoUrl\x12/\n" +
-	"\tlogo_meta\x18\x0e \x01(\v2\x12.mycelium.LogoMetaR\blogoMeta\"v\n" +
+	"\tlogo_meta\x18\x0e \x01(\v2\x12.mycelium.LogoMetaR\blogoMeta\"\xbf\x01\n" +
 	"\rLatestEpisode\x12#\n" +
 	"\rseason_number\x18\x01 \x01(\x05R\fseasonNumber\x12%\n" +
 	"\x0eepisode_number\x18\x02 \x01(\x05R\repisodeNumber\x12\x19\n" +
-	"\bair_date\x18\x03 \x01(\tR\aairDate\"\xc2\x04\n" +
+	"\bair_date\x18\x03 \x01(\tR\aairDate\x12G\n" +
+	"\x11episode_numbering\x18\x04 \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"\x8b\x05\n" +
 	"\rSeriesDetails\x12\x12\n" +
 	"\x04plot\x18\x01 \x01(\tR\x04plot\x12\x12\n" +
 	"\x04year\x18\x02 \x01(\x05R\x04year\x12\x16\n" +
@@ -6475,7 +6717,8 @@ const file_media_proto_rawDesc = "" +
 	"\aseasons\x18\x0e \x03(\v2\x14.mycelium.SeasonInfoR\aseasons\x12\x19\n" +
 	"\blogo_url\x18\x0f \x01(\tR\alogoUrl\x12/\n" +
 	"\tlogo_meta\x18\x10 \x01(\v2\x12.mycelium.LogoMetaR\blogoMeta\x12>\n" +
-	"\x0elatest_episode\x18\x11 \x01(\v2\x17.mycelium.LatestEpisodeR\rlatestEpisode\"\xcc\x02\n" +
+	"\x0elatest_episode\x18\x11 \x01(\v2\x17.mycelium.LatestEpisodeR\rlatestEpisode\x12G\n" +
+	"\x11episode_numbering\x18\x12 \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"\x95\x03\n" +
 	"\x0eEpisodeDetails\x12\x12\n" +
 	"\x04plot\x18\x01 \x01(\tR\x04plot\x12\x12\n" +
 	"\x04year\x18\x02 \x01(\x05R\x04year\x12#\n" +
@@ -6489,7 +6732,8 @@ const file_media_proto_rawDesc = "" +
 	"\vguest_stars\x18\n" +
 	" \x03(\tR\n" +
 	"guestStars\x12\x1c\n" +
-	"\tdirectors\x18\v \x03(\tR\tdirectors\"\x91\x02\n" +
+	"\tdirectors\x18\v \x03(\tR\tdirectors\x12G\n" +
+	"\x11episode_numbering\x18\f \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"\x91\x02\n" +
 	"\vLiveDetails\x12!\n" +
 	"\fchannel_name\x18\x01 \x01(\tR\vchannelName\x12!\n" +
 	"\fchannel_logo\x18\x02 \x01(\tR\vchannelLogo\x12!\n" +
@@ -6587,7 +6831,7 @@ const file_media_proto_rawDesc = "" +
 	"\x12ResolveStreamEvent\x127\n" +
 	"\bprogress\x18\x01 \x01(\v2\x19.mycelium.ResolveProgressH\x00R\bprogress\x123\n" +
 	"\x06result\x18\x02 \x01(\v2\x19.mycelium.ResolveResponseH\x00R\x06resultB\t\n" +
-	"\apayload\"\xb9\x03\n" +
+	"\apayload\"\x82\x04\n" +
 	"\x0fProgressRequest\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x19\n" +
 	"\bmedia_id\x18\x02 \x01(\tR\amediaId\x12\x1b\n" +
@@ -6603,7 +6847,8 @@ const file_media_proto_rawDesc = "" +
 	"\x04plot\x18\v \x01(\tR\x04plot\x12\x12\n" +
 	"\x04year\x18\f \x01(\x05R\x04year\x12#\n" +
 	"\rseason_number\x18\r \x01(\x05R\fseasonNumber\x12%\n" +
-	"\x0eepisode_number\x18\x0e \x01(\x05R\repisodeNumber\"p\n" +
+	"\x0eepisode_number\x18\x0e \x01(\x05R\repisodeNumber\x12G\n" +
+	"\x11episode_numbering\x18\x0f \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"p\n" +
 	"\x10ProgressResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12-\n" +
 	"\x12playback_elsewhere\x18\x02 \x01(\bR\x11playbackElsewhere\x12\x1d\n" +
@@ -6622,7 +6867,7 @@ const file_media_proto_rawDesc = "" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x19\n" +
 	"\bmedia_id\x18\x02 \x01(\tR\amediaId\"(\n" +
 	"\x16DeleteProgressResponse\x12\x0e\n" +
-	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xe9\x03\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xb2\x04\n" +
 	"\x14ContinueWatchingItem\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x19\n" +
 	"\bmedia_id\x18\x02 \x01(\tR\amediaId\x12\x1b\n" +
@@ -6641,7 +6886,8 @@ const file_media_proto_rawDesc = "" +
 	"\x04year\x18\r \x01(\x05R\x04year\x12#\n" +
 	"\rseason_number\x18\x0e \x01(\x05R\fseasonNumber\x12%\n" +
 	"\x0eepisode_number\x18\x0f \x01(\x05R\repisodeNumber\x12\x14\n" +
-	"\x05badge\x18\x10 \x01(\tR\x05badge\"i\n" +
+	"\x05badge\x18\x10 \x01(\tR\x05badge\x12G\n" +
+	"\x11episode_numbering\x18\x11 \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"i\n" +
 	"\x17ContinueWatchingRequest\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x1b\n" +
 	"\tparent_id\x18\x02 \x01(\tR\bparentId\x12\x1b\n" +
@@ -6741,7 +6987,7 @@ const file_media_proto_rawDesc = "" +
 	"\x11server_free_bytes\x18\f \x01(\x03R\x0fserverFreeBytes\x12\"\n" +
 	"\rbytes_per_sec\x18\r \x01(\x03R\vbytesPerSec\x12%\n" +
 	"\x0eretention_days\x18\x0e \x01(\x05R\rretentionDays\x124\n" +
-	"\x16preferred_hours_source\x18\x0f \x01(\tR\x14preferredHoursSource\"\x80\x04\n" +
+	"\x16preferred_hours_source\x18\x0f \x01(\tR\x14preferredHoursSource\"\xc9\x04\n" +
 	"\x15CreateDownloadRequest\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x1b\n" +
 	"\tstream_id\x18\x02 \x01(\tR\bstreamId\x12\x1d\n" +
@@ -6760,7 +7006,8 @@ const file_media_proto_rawDesc = "" +
 	"\x06poster\x18\f \x01(\tR\x06poster\x12#\n" +
 	"\rseason_number\x18\r \x01(\x05R\fseasonNumber\x12%\n" +
 	"\x0eepisode_number\x18\x0e \x01(\x05R\repisodeNumber\x12*\n" +
-	"\x11upgrade_if_better\x18\x0f \x01(\bR\x0fupgradeIfBetter\"\x86\x02\n" +
+	"\x11upgrade_if_better\x18\x0f \x01(\bR\x0fupgradeIfBetter\x12G\n" +
+	"\x11episode_numbering\x18\x10 \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"\xcf\x02\n" +
 	"\x12CreateDownloadItem\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x19\n" +
 	"\bmedia_id\x18\x02 \x01(\tR\amediaId\x12\x1b\n" +
@@ -6769,7 +7016,8 @@ const file_media_proto_rawDesc = "" +
 	"\fseries_title\x18\x05 \x01(\tR\vseriesTitle\x12\x16\n" +
 	"\x06poster\x18\x06 \x01(\tR\x06poster\x12#\n" +
 	"\rseason_number\x18\a \x01(\x05R\fseasonNumber\x12%\n" +
-	"\x0eepisode_number\x18\b \x01(\x05R\repisodeNumber\"\xc3\x02\n" +
+	"\x0eepisode_number\x18\b \x01(\x05R\repisodeNumber\x12G\n" +
+	"\x11episode_numbering\x18\t \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"\xc3\x02\n" +
 	"\x16CreateDownloadsRequest\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x122\n" +
 	"\x05items\x18\x02 \x03(\v2\x1c.mycelium.CreateDownloadItemR\x05items\x12\x1d\n" +
@@ -6783,7 +7031,7 @@ const file_media_proto_rawDesc = "" +
 	"\x11upgrade_if_better\x18\b \x01(\bR\x0fupgradeIfBetter\"\x83\x01\n" +
 	"\x17CreateDownloadsResponse\x124\n" +
 	"\tdownloads\x18\x01 \x03(\v2\x16.mycelium.DownloadInfoR\tdownloads\x122\n" +
-	"\x15estimated_total_bytes\x18\x02 \x01(\x03R\x13estimatedTotalBytes\"\x8a\a\n" +
+	"\x15estimated_total_bytes\x18\x02 \x01(\x03R\x13estimatedTotalBytes\"\xd3\a\n" +
 	"\fDownloadInfo\x12\x1f\n" +
 	"\vdownload_id\x18\x01 \x01(\tR\n" +
 	"downloadId\x12\x1b\n" +
@@ -6817,7 +7065,8 @@ const file_media_proto_rawDesc = "" +
 	"\tcontainer\x18\x19 \x01(\tR\tcontainer\x12'\n" +
 	"\x0fupgrade_pending\x18\x1a \x01(\bR\x0eupgradePending\x12\x16\n" +
 	"\x06shared\x18\x1b \x01(\bR\x06shared\x12\x18\n" +
-	"\afetched\x18\x1c \x01(\bR\afetched\"\x16\n" +
+	"\afetched\x18\x1c \x01(\bR\afetched\x12G\n" +
+	"\x11episode_numbering\x18\x1d \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"\x16\n" +
 	"\x14ListDownloadsRequest\"\xb9\x01\n" +
 	"\x15ListDownloadsResponse\x124\n" +
 	"\tdownloads\x18\x01 \x03(\v2\x16.mycelium.DownloadInfoR\tdownloads\x12*\n" +
@@ -6863,7 +7112,7 @@ const file_media_proto_rawDesc = "" +
 	"\ain_list\x18\x02 \x01(\bR\x06inList\"'\n" +
 	"\x15SetMyListItemResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\"\x14\n" +
-	"\x12NewEpisodesRequest\"\xa8\x02\n" +
+	"\x12NewEpisodesRequest\"\xf1\x02\n" +
 	"\n" +
 	"NewEpisode\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x1b\n" +
@@ -6875,7 +7124,9 @@ const file_media_proto_rawDesc = "" +
 	"\x0eepisode_number\x18\x06 \x01(\x05R\repisodeNumber\x12\x19\n" +
 	"\bair_date\x18\a \x01(\tR\aairDate\x12\x19\n" +
 	"\bfound_at\x18\b \x01(\x03R\afoundAt\x12)\n" +
-	"\x04item\x18\t \x01(\v2\x15.mycelium.CatalogItemR\x04item\"A\n" +
+	"\x04item\x18\t \x01(\v2\x15.mycelium.CatalogItemR\x04item\x12G\n" +
+	"\x11episode_numbering\x18\n" +
+	" \x01(\x0e2\x1a.mycelium.EpisodeNumberingR\x10episodeNumbering\"A\n" +
 	"\x13NewEpisodesResponse\x12*\n" +
 	"\x05items\x18\x01 \x03(\v2\x14.mycelium.NewEpisodeR\x05items\"w\n" +
 	"\x0fCalendarRequest\x12\x12\n" +
@@ -6894,7 +7145,15 @@ const file_media_proto_rawDesc = "" +
 	"\bfollowed\x18\a \x01(\bR\bfollowed\"l\n" +
 	"\x10CalendarResponse\x121\n" +
 	"\aentries\x18\x01 \x03(\v2\x17.mycelium.CalendarEntryR\aentries\x12%\n" +
-	"\x0efailed_plugins\x18\x02 \x03(\tR\rfailedPlugins2\xa0\x02\n" +
+	"\x0efailed_plugins\x18\x02 \x03(\tR\rfailedPlugins*u\n" +
+	"\x10EpisodeNumbering\x12!\n" +
+	"\x1dEPISODE_NUMBERING_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aEPISODE_NUMBERING_SEASONAL\x10\x01\x12\x1e\n" +
+	"\x1aEPISODE_NUMBERING_ABSOLUTE\x10\x02*C\n" +
+	"\n" +
+	"SeasonKind\x12\x16\n" +
+	"\x12SEASON_KIND_SEASON\x10\x00\x12\x1d\n" +
+	"\x19SEASON_KIND_EPISODE_RANGE\x10\x012\xa0\x02\n" +
 	"\rPluginService\x12\\\n" +
 	"\x11GetPluginSettings\x12\".mycelium.GetPluginSettingsRequest\x1a#.mycelium.GetPluginSettingsResponse\x12\\\n" +
 	"\x11SavePluginSetting\x12\".mycelium.SavePluginSettingRequest\x1a#.mycelium.SavePluginSettingResponse\x12S\n" +
@@ -6941,197 +7200,212 @@ func file_media_proto_rawDescGZIP() []byte {
 	return file_media_proto_rawDescData
 }
 
+var file_media_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_media_proto_msgTypes = make([]protoimpl.MessageInfo, 83)
 var file_media_proto_goTypes = []any{
-	(*CatalogItem)(nil),               // 0: mycelium.CatalogItem
-	(*LogoMeta)(nil),                  // 1: mycelium.LogoMeta
-	(*EpisodeInfo)(nil),               // 2: mycelium.EpisodeInfo
-	(*SeasonInfo)(nil),                // 3: mycelium.SeasonInfo
-	(*CatalogRequest)(nil),            // 4: mycelium.CatalogRequest
-	(*CatalogResponse)(nil),           // 5: mycelium.CatalogResponse
-	(*SearchFilter)(nil),              // 6: mycelium.SearchFilter
-	(*FilterOption)(nil),              // 7: mycelium.FilterOption
-	(*SearchFiltersRequest)(nil),      // 8: mycelium.SearchFiltersRequest
-	(*SearchFiltersResponse)(nil),     // 9: mycelium.SearchFiltersResponse
-	(*SearchRequest)(nil),             // 10: mycelium.SearchRequest
-	(*SearchResponse)(nil),            // 11: mycelium.SearchResponse
-	(*DetailsRequest)(nil),            // 12: mycelium.DetailsRequest
-	(*MovieDetails)(nil),              // 13: mycelium.MovieDetails
-	(*LatestEpisode)(nil),             // 14: mycelium.LatestEpisode
-	(*SeriesDetails)(nil),             // 15: mycelium.SeriesDetails
-	(*EpisodeDetails)(nil),            // 16: mycelium.EpisodeDetails
-	(*LiveDetails)(nil),               // 17: mycelium.LiveDetails
-	(*VideoDetails)(nil),              // 18: mycelium.VideoDetails
-	(*MusicDetails)(nil),              // 19: mycelium.MusicDetails
-	(*PodcastDetails)(nil),            // 20: mycelium.PodcastDetails
-	(*DetailsResponse)(nil),           // 21: mycelium.DetailsResponse
-	(*BrowseRequest)(nil),             // 22: mycelium.BrowseRequest
-	(*BrowseResponse)(nil),            // 23: mycelium.BrowseResponse
-	(*StreamSource)(nil),              // 24: mycelium.StreamSource
-	(*StreamsRequest)(nil),            // 25: mycelium.StreamsRequest
-	(*StreamsResponse)(nil),           // 26: mycelium.StreamsResponse
-	(*ResolveRequest)(nil),            // 27: mycelium.ResolveRequest
-	(*ResolveResponse)(nil),           // 28: mycelium.ResolveResponse
-	(*ResolveProgress)(nil),           // 29: mycelium.ResolveProgress
-	(*ResolveStreamEvent)(nil),        // 30: mycelium.ResolveStreamEvent
-	(*ProgressRequest)(nil),           // 31: mycelium.ProgressRequest
-	(*ProgressResponse)(nil),          // 32: mycelium.ProgressResponse
-	(*ReleasePlaybackRequest)(nil),    // 33: mycelium.ReleasePlaybackRequest
-	(*ReleasePlaybackResponse)(nil),   // 34: mycelium.ReleasePlaybackResponse
-	(*WarmStreamRequest)(nil),         // 35: mycelium.WarmStreamRequest
-	(*WarmStreamResponse)(nil),        // 36: mycelium.WarmStreamResponse
-	(*DeleteProgressRequest)(nil),     // 37: mycelium.DeleteProgressRequest
-	(*DeleteProgressResponse)(nil),    // 38: mycelium.DeleteProgressResponse
-	(*ContinueWatchingItem)(nil),      // 39: mycelium.ContinueWatchingItem
-	(*ContinueWatchingRequest)(nil),   // 40: mycelium.ContinueWatchingRequest
-	(*ContinueWatchingResponse)(nil),  // 41: mycelium.ContinueWatchingResponse
-	(*PluginListRequest)(nil),         // 42: mycelium.PluginListRequest
-	(*PluginInfo)(nil),                // 43: mycelium.PluginInfo
-	(*CatalogDef)(nil),                // 44: mycelium.CatalogDef
-	(*PluginListResponse)(nil),        // 45: mycelium.PluginListResponse
-	(*PluginSettingField)(nil),        // 46: mycelium.PluginSettingField
-	(*GetPluginSettingsRequest)(nil),  // 47: mycelium.GetPluginSettingsRequest
-	(*GetPluginSettingsResponse)(nil), // 48: mycelium.GetPluginSettingsResponse
-	(*SavePluginSettingRequest)(nil),  // 49: mycelium.SavePluginSettingRequest
-	(*SavePluginSettingResponse)(nil), // 50: mycelium.SavePluginSettingResponse
-	(*TriggerRefreshRequest)(nil),     // 51: mycelium.TriggerRefreshRequest
-	(*TriggerRefreshResponse)(nil),    // 52: mycelium.TriggerRefreshResponse
-	(*DownloadOptionsRequest)(nil),    // 53: mycelium.DownloadOptionsRequest
-	(*DownloadVariant)(nil),           // 54: mycelium.DownloadVariant
-	(*DownloadTrack)(nil),             // 55: mycelium.DownloadTrack
-	(*DownloadOptionsResponse)(nil),   // 56: mycelium.DownloadOptionsResponse
-	(*CreateDownloadRequest)(nil),     // 57: mycelium.CreateDownloadRequest
-	(*CreateDownloadItem)(nil),        // 58: mycelium.CreateDownloadItem
-	(*CreateDownloadsRequest)(nil),    // 59: mycelium.CreateDownloadsRequest
-	(*CreateDownloadsResponse)(nil),   // 60: mycelium.CreateDownloadsResponse
-	(*DownloadInfo)(nil),              // 61: mycelium.DownloadInfo
-	(*ListDownloadsRequest)(nil),      // 62: mycelium.ListDownloadsRequest
-	(*ListDownloadsResponse)(nil),     // 63: mycelium.ListDownloadsResponse
-	(*DownloadIdRequest)(nil),         // 64: mycelium.DownloadIdRequest
-	(*DownloadActionResponse)(nil),    // 65: mycelium.DownloadActionResponse
-	(*MyListItem)(nil),                // 66: mycelium.MyListItem
-	(*MyListRequest)(nil),             // 67: mycelium.MyListRequest
-	(*MyListResponse)(nil),            // 68: mycelium.MyListResponse
-	(*SetMyListItemRequest)(nil),      // 69: mycelium.SetMyListItemRequest
-	(*SetMyListItemResponse)(nil),     // 70: mycelium.SetMyListItemResponse
-	(*NewEpisodesRequest)(nil),        // 71: mycelium.NewEpisodesRequest
-	(*NewEpisode)(nil),                // 72: mycelium.NewEpisode
-	(*NewEpisodesResponse)(nil),       // 73: mycelium.NewEpisodesResponse
-	(*CalendarRequest)(nil),           // 74: mycelium.CalendarRequest
-	(*CalendarEntry)(nil),             // 75: mycelium.CalendarEntry
-	(*CalendarResponse)(nil),          // 76: mycelium.CalendarResponse
-	nil,                               // 77: mycelium.CatalogItem.ExtraEntry
-	nil,                               // 78: mycelium.EpisodeInfo.ExtraEntry
-	nil,                               // 79: mycelium.SearchRequest.FiltersEntry
-	nil,                               // 80: mycelium.ResolveResponse.HttpHeadersEntry
-	nil,                               // 81: mycelium.ResolveResponse.ExtraEntry
-	nil,                               // 82: mycelium.MyListItem.ExtraEntry
+	(EpisodeNumbering)(0),             // 0: mycelium.EpisodeNumbering
+	(SeasonKind)(0),                   // 1: mycelium.SeasonKind
+	(*CatalogItem)(nil),               // 2: mycelium.CatalogItem
+	(*LogoMeta)(nil),                  // 3: mycelium.LogoMeta
+	(*EpisodeInfo)(nil),               // 4: mycelium.EpisodeInfo
+	(*SeasonInfo)(nil),                // 5: mycelium.SeasonInfo
+	(*CatalogRequest)(nil),            // 6: mycelium.CatalogRequest
+	(*CatalogResponse)(nil),           // 7: mycelium.CatalogResponse
+	(*SearchFilter)(nil),              // 8: mycelium.SearchFilter
+	(*FilterOption)(nil),              // 9: mycelium.FilterOption
+	(*SearchFiltersRequest)(nil),      // 10: mycelium.SearchFiltersRequest
+	(*SearchFiltersResponse)(nil),     // 11: mycelium.SearchFiltersResponse
+	(*SearchRequest)(nil),             // 12: mycelium.SearchRequest
+	(*SearchResponse)(nil),            // 13: mycelium.SearchResponse
+	(*DetailsRequest)(nil),            // 14: mycelium.DetailsRequest
+	(*MovieDetails)(nil),              // 15: mycelium.MovieDetails
+	(*LatestEpisode)(nil),             // 16: mycelium.LatestEpisode
+	(*SeriesDetails)(nil),             // 17: mycelium.SeriesDetails
+	(*EpisodeDetails)(nil),            // 18: mycelium.EpisodeDetails
+	(*LiveDetails)(nil),               // 19: mycelium.LiveDetails
+	(*VideoDetails)(nil),              // 20: mycelium.VideoDetails
+	(*MusicDetails)(nil),              // 21: mycelium.MusicDetails
+	(*PodcastDetails)(nil),            // 22: mycelium.PodcastDetails
+	(*DetailsResponse)(nil),           // 23: mycelium.DetailsResponse
+	(*BrowseRequest)(nil),             // 24: mycelium.BrowseRequest
+	(*BrowseResponse)(nil),            // 25: mycelium.BrowseResponse
+	(*StreamSource)(nil),              // 26: mycelium.StreamSource
+	(*StreamsRequest)(nil),            // 27: mycelium.StreamsRequest
+	(*StreamsResponse)(nil),           // 28: mycelium.StreamsResponse
+	(*ResolveRequest)(nil),            // 29: mycelium.ResolveRequest
+	(*ResolveResponse)(nil),           // 30: mycelium.ResolveResponse
+	(*ResolveProgress)(nil),           // 31: mycelium.ResolveProgress
+	(*ResolveStreamEvent)(nil),        // 32: mycelium.ResolveStreamEvent
+	(*ProgressRequest)(nil),           // 33: mycelium.ProgressRequest
+	(*ProgressResponse)(nil),          // 34: mycelium.ProgressResponse
+	(*ReleasePlaybackRequest)(nil),    // 35: mycelium.ReleasePlaybackRequest
+	(*ReleasePlaybackResponse)(nil),   // 36: mycelium.ReleasePlaybackResponse
+	(*WarmStreamRequest)(nil),         // 37: mycelium.WarmStreamRequest
+	(*WarmStreamResponse)(nil),        // 38: mycelium.WarmStreamResponse
+	(*DeleteProgressRequest)(nil),     // 39: mycelium.DeleteProgressRequest
+	(*DeleteProgressResponse)(nil),    // 40: mycelium.DeleteProgressResponse
+	(*ContinueWatchingItem)(nil),      // 41: mycelium.ContinueWatchingItem
+	(*ContinueWatchingRequest)(nil),   // 42: mycelium.ContinueWatchingRequest
+	(*ContinueWatchingResponse)(nil),  // 43: mycelium.ContinueWatchingResponse
+	(*PluginListRequest)(nil),         // 44: mycelium.PluginListRequest
+	(*PluginInfo)(nil),                // 45: mycelium.PluginInfo
+	(*CatalogDef)(nil),                // 46: mycelium.CatalogDef
+	(*PluginListResponse)(nil),        // 47: mycelium.PluginListResponse
+	(*PluginSettingField)(nil),        // 48: mycelium.PluginSettingField
+	(*GetPluginSettingsRequest)(nil),  // 49: mycelium.GetPluginSettingsRequest
+	(*GetPluginSettingsResponse)(nil), // 50: mycelium.GetPluginSettingsResponse
+	(*SavePluginSettingRequest)(nil),  // 51: mycelium.SavePluginSettingRequest
+	(*SavePluginSettingResponse)(nil), // 52: mycelium.SavePluginSettingResponse
+	(*TriggerRefreshRequest)(nil),     // 53: mycelium.TriggerRefreshRequest
+	(*TriggerRefreshResponse)(nil),    // 54: mycelium.TriggerRefreshResponse
+	(*DownloadOptionsRequest)(nil),    // 55: mycelium.DownloadOptionsRequest
+	(*DownloadVariant)(nil),           // 56: mycelium.DownloadVariant
+	(*DownloadTrack)(nil),             // 57: mycelium.DownloadTrack
+	(*DownloadOptionsResponse)(nil),   // 58: mycelium.DownloadOptionsResponse
+	(*CreateDownloadRequest)(nil),     // 59: mycelium.CreateDownloadRequest
+	(*CreateDownloadItem)(nil),        // 60: mycelium.CreateDownloadItem
+	(*CreateDownloadsRequest)(nil),    // 61: mycelium.CreateDownloadsRequest
+	(*CreateDownloadsResponse)(nil),   // 62: mycelium.CreateDownloadsResponse
+	(*DownloadInfo)(nil),              // 63: mycelium.DownloadInfo
+	(*ListDownloadsRequest)(nil),      // 64: mycelium.ListDownloadsRequest
+	(*ListDownloadsResponse)(nil),     // 65: mycelium.ListDownloadsResponse
+	(*DownloadIdRequest)(nil),         // 66: mycelium.DownloadIdRequest
+	(*DownloadActionResponse)(nil),    // 67: mycelium.DownloadActionResponse
+	(*MyListItem)(nil),                // 68: mycelium.MyListItem
+	(*MyListRequest)(nil),             // 69: mycelium.MyListRequest
+	(*MyListResponse)(nil),            // 70: mycelium.MyListResponse
+	(*SetMyListItemRequest)(nil),      // 71: mycelium.SetMyListItemRequest
+	(*SetMyListItemResponse)(nil),     // 72: mycelium.SetMyListItemResponse
+	(*NewEpisodesRequest)(nil),        // 73: mycelium.NewEpisodesRequest
+	(*NewEpisode)(nil),                // 74: mycelium.NewEpisode
+	(*NewEpisodesResponse)(nil),       // 75: mycelium.NewEpisodesResponse
+	(*CalendarRequest)(nil),           // 76: mycelium.CalendarRequest
+	(*CalendarEntry)(nil),             // 77: mycelium.CalendarEntry
+	(*CalendarResponse)(nil),          // 78: mycelium.CalendarResponse
+	nil,                               // 79: mycelium.CatalogItem.ExtraEntry
+	nil,                               // 80: mycelium.EpisodeInfo.ExtraEntry
+	nil,                               // 81: mycelium.SearchRequest.FiltersEntry
+	nil,                               // 82: mycelium.ResolveResponse.HttpHeadersEntry
+	nil,                               // 83: mycelium.ResolveResponse.ExtraEntry
+	nil,                               // 84: mycelium.MyListItem.ExtraEntry
 }
 var file_media_proto_depIdxs = []int32{
-	77, // 0: mycelium.CatalogItem.extra:type_name -> mycelium.CatalogItem.ExtraEntry
-	1,  // 1: mycelium.CatalogItem.logo_meta:type_name -> mycelium.LogoMeta
-	78, // 2: mycelium.EpisodeInfo.extra:type_name -> mycelium.EpisodeInfo.ExtraEntry
-	0,  // 3: mycelium.CatalogResponse.items:type_name -> mycelium.CatalogItem
-	7,  // 4: mycelium.SearchFilter.options:type_name -> mycelium.FilterOption
-	6,  // 5: mycelium.SearchFiltersResponse.filters:type_name -> mycelium.SearchFilter
-	79, // 6: mycelium.SearchRequest.filters:type_name -> mycelium.SearchRequest.FiltersEntry
-	0,  // 7: mycelium.SearchResponse.items:type_name -> mycelium.CatalogItem
-	1,  // 8: mycelium.MovieDetails.logo_meta:type_name -> mycelium.LogoMeta
-	3,  // 9: mycelium.SeriesDetails.seasons:type_name -> mycelium.SeasonInfo
-	1,  // 10: mycelium.SeriesDetails.logo_meta:type_name -> mycelium.LogoMeta
-	14, // 11: mycelium.SeriesDetails.latest_episode:type_name -> mycelium.LatestEpisode
-	0,  // 12: mycelium.DetailsResponse.item:type_name -> mycelium.CatalogItem
-	13, // 13: mycelium.DetailsResponse.movie:type_name -> mycelium.MovieDetails
-	15, // 14: mycelium.DetailsResponse.series:type_name -> mycelium.SeriesDetails
-	16, // 15: mycelium.DetailsResponse.episode:type_name -> mycelium.EpisodeDetails
-	17, // 16: mycelium.DetailsResponse.live:type_name -> mycelium.LiveDetails
-	18, // 17: mycelium.DetailsResponse.video:type_name -> mycelium.VideoDetails
-	19, // 18: mycelium.DetailsResponse.music:type_name -> mycelium.MusicDetails
-	20, // 19: mycelium.DetailsResponse.podcast:type_name -> mycelium.PodcastDetails
-	0,  // 20: mycelium.BrowseResponse.items:type_name -> mycelium.CatalogItem
-	2,  // 21: mycelium.BrowseResponse.episodes:type_name -> mycelium.EpisodeInfo
-	24, // 22: mycelium.StreamsResponse.sources:type_name -> mycelium.StreamSource
-	80, // 23: mycelium.ResolveResponse.http_headers:type_name -> mycelium.ResolveResponse.HttpHeadersEntry
-	81, // 24: mycelium.ResolveResponse.extra:type_name -> mycelium.ResolveResponse.ExtraEntry
-	29, // 25: mycelium.ResolveStreamEvent.progress:type_name -> mycelium.ResolveProgress
-	28, // 26: mycelium.ResolveStreamEvent.result:type_name -> mycelium.ResolveResponse
-	39, // 27: mycelium.ContinueWatchingResponse.items:type_name -> mycelium.ContinueWatchingItem
-	44, // 28: mycelium.PluginInfo.catalogs:type_name -> mycelium.CatalogDef
-	43, // 29: mycelium.PluginListResponse.plugins:type_name -> mycelium.PluginInfo
-	46, // 30: mycelium.GetPluginSettingsResponse.fields:type_name -> mycelium.PluginSettingField
-	54, // 31: mycelium.DownloadOptionsResponse.variants:type_name -> mycelium.DownloadVariant
-	55, // 32: mycelium.DownloadOptionsResponse.audio:type_name -> mycelium.DownloadTrack
-	55, // 33: mycelium.DownloadOptionsResponse.subtitles:type_name -> mycelium.DownloadTrack
-	58, // 34: mycelium.CreateDownloadsRequest.items:type_name -> mycelium.CreateDownloadItem
-	61, // 35: mycelium.CreateDownloadsResponse.downloads:type_name -> mycelium.DownloadInfo
-	61, // 36: mycelium.ListDownloadsResponse.downloads:type_name -> mycelium.DownloadInfo
-	82, // 37: mycelium.MyListItem.extra:type_name -> mycelium.MyListItem.ExtraEntry
-	1,  // 38: mycelium.MyListItem.logo_meta:type_name -> mycelium.LogoMeta
-	66, // 39: mycelium.MyListResponse.items:type_name -> mycelium.MyListItem
-	66, // 40: mycelium.SetMyListItemRequest.item:type_name -> mycelium.MyListItem
-	0,  // 41: mycelium.NewEpisode.item:type_name -> mycelium.CatalogItem
-	72, // 42: mycelium.NewEpisodesResponse.items:type_name -> mycelium.NewEpisode
-	0,  // 43: mycelium.CalendarEntry.item:type_name -> mycelium.CatalogItem
-	75, // 44: mycelium.CalendarResponse.entries:type_name -> mycelium.CalendarEntry
-	47, // 45: mycelium.PluginService.GetPluginSettings:input_type -> mycelium.GetPluginSettingsRequest
-	49, // 46: mycelium.PluginService.SavePluginSetting:input_type -> mycelium.SavePluginSettingRequest
-	51, // 47: mycelium.PluginService.TriggerRefresh:input_type -> mycelium.TriggerRefreshRequest
-	4,  // 48: mycelium.MediaPipeline.GetCatalog:input_type -> mycelium.CatalogRequest
-	8,  // 49: mycelium.MediaPipeline.GetSearchFilters:input_type -> mycelium.SearchFiltersRequest
-	10, // 50: mycelium.MediaPipeline.Search:input_type -> mycelium.SearchRequest
-	12, // 51: mycelium.MediaPipeline.GetDetails:input_type -> mycelium.DetailsRequest
-	22, // 52: mycelium.MediaPipeline.Browse:input_type -> mycelium.BrowseRequest
-	25, // 53: mycelium.MediaPipeline.GetStreams:input_type -> mycelium.StreamsRequest
-	27, // 54: mycelium.MediaPipeline.ResolveStream:input_type -> mycelium.ResolveRequest
-	31, // 55: mycelium.MediaPipeline.UpdateProgress:input_type -> mycelium.ProgressRequest
-	37, // 56: mycelium.MediaPipeline.DeleteProgress:input_type -> mycelium.DeleteProgressRequest
-	40, // 57: mycelium.MediaPipeline.GetContinueWatching:input_type -> mycelium.ContinueWatchingRequest
-	42, // 58: mycelium.MediaPipeline.ListPlugins:input_type -> mycelium.PluginListRequest
-	53, // 59: mycelium.MediaPipeline.GetDownloadOptions:input_type -> mycelium.DownloadOptionsRequest
-	57, // 60: mycelium.MediaPipeline.CreateDownload:input_type -> mycelium.CreateDownloadRequest
-	62, // 61: mycelium.MediaPipeline.ListDownloads:input_type -> mycelium.ListDownloadsRequest
-	64, // 62: mycelium.MediaPipeline.CancelDownload:input_type -> mycelium.DownloadIdRequest
-	64, // 63: mycelium.MediaPipeline.DeleteDownload:input_type -> mycelium.DownloadIdRequest
-	59, // 64: mycelium.MediaPipeline.CreateDownloads:input_type -> mycelium.CreateDownloadsRequest
-	64, // 65: mycelium.MediaPipeline.AckDownloadFetched:input_type -> mycelium.DownloadIdRequest
-	33, // 66: mycelium.MediaPipeline.ReleasePlayback:input_type -> mycelium.ReleasePlaybackRequest
-	35, // 67: mycelium.MediaPipeline.WarmStream:input_type -> mycelium.WarmStreamRequest
-	67, // 68: mycelium.MediaPipeline.GetMyList:input_type -> mycelium.MyListRequest
-	69, // 69: mycelium.MediaPipeline.SetMyListItem:input_type -> mycelium.SetMyListItemRequest
-	71, // 70: mycelium.MediaPipeline.GetNewEpisodes:input_type -> mycelium.NewEpisodesRequest
-	74, // 71: mycelium.MediaPipeline.GetCalendar:input_type -> mycelium.CalendarRequest
-	48, // 72: mycelium.PluginService.GetPluginSettings:output_type -> mycelium.GetPluginSettingsResponse
-	50, // 73: mycelium.PluginService.SavePluginSetting:output_type -> mycelium.SavePluginSettingResponse
-	52, // 74: mycelium.PluginService.TriggerRefresh:output_type -> mycelium.TriggerRefreshResponse
-	5,  // 75: mycelium.MediaPipeline.GetCatalog:output_type -> mycelium.CatalogResponse
-	9,  // 76: mycelium.MediaPipeline.GetSearchFilters:output_type -> mycelium.SearchFiltersResponse
-	11, // 77: mycelium.MediaPipeline.Search:output_type -> mycelium.SearchResponse
-	21, // 78: mycelium.MediaPipeline.GetDetails:output_type -> mycelium.DetailsResponse
-	23, // 79: mycelium.MediaPipeline.Browse:output_type -> mycelium.BrowseResponse
-	26, // 80: mycelium.MediaPipeline.GetStreams:output_type -> mycelium.StreamsResponse
-	30, // 81: mycelium.MediaPipeline.ResolveStream:output_type -> mycelium.ResolveStreamEvent
-	32, // 82: mycelium.MediaPipeline.UpdateProgress:output_type -> mycelium.ProgressResponse
-	38, // 83: mycelium.MediaPipeline.DeleteProgress:output_type -> mycelium.DeleteProgressResponse
-	41, // 84: mycelium.MediaPipeline.GetContinueWatching:output_type -> mycelium.ContinueWatchingResponse
-	45, // 85: mycelium.MediaPipeline.ListPlugins:output_type -> mycelium.PluginListResponse
-	56, // 86: mycelium.MediaPipeline.GetDownloadOptions:output_type -> mycelium.DownloadOptionsResponse
-	61, // 87: mycelium.MediaPipeline.CreateDownload:output_type -> mycelium.DownloadInfo
-	63, // 88: mycelium.MediaPipeline.ListDownloads:output_type -> mycelium.ListDownloadsResponse
-	65, // 89: mycelium.MediaPipeline.CancelDownload:output_type -> mycelium.DownloadActionResponse
-	65, // 90: mycelium.MediaPipeline.DeleteDownload:output_type -> mycelium.DownloadActionResponse
-	60, // 91: mycelium.MediaPipeline.CreateDownloads:output_type -> mycelium.CreateDownloadsResponse
-	65, // 92: mycelium.MediaPipeline.AckDownloadFetched:output_type -> mycelium.DownloadActionResponse
-	34, // 93: mycelium.MediaPipeline.ReleasePlayback:output_type -> mycelium.ReleasePlaybackResponse
-	36, // 94: mycelium.MediaPipeline.WarmStream:output_type -> mycelium.WarmStreamResponse
-	68, // 95: mycelium.MediaPipeline.GetMyList:output_type -> mycelium.MyListResponse
-	70, // 96: mycelium.MediaPipeline.SetMyListItem:output_type -> mycelium.SetMyListItemResponse
-	73, // 97: mycelium.MediaPipeline.GetNewEpisodes:output_type -> mycelium.NewEpisodesResponse
-	76, // 98: mycelium.MediaPipeline.GetCalendar:output_type -> mycelium.CalendarResponse
-	72, // [72:99] is the sub-list for method output_type
-	45, // [45:72] is the sub-list for method input_type
-	45, // [45:45] is the sub-list for extension type_name
-	45, // [45:45] is the sub-list for extension extendee
-	0,  // [0:45] is the sub-list for field type_name
+	79, // 0: mycelium.CatalogItem.extra:type_name -> mycelium.CatalogItem.ExtraEntry
+	3,  // 1: mycelium.CatalogItem.logo_meta:type_name -> mycelium.LogoMeta
+	0,  // 2: mycelium.CatalogItem.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	80, // 3: mycelium.EpisodeInfo.extra:type_name -> mycelium.EpisodeInfo.ExtraEntry
+	0,  // 4: mycelium.EpisodeInfo.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	1,  // 5: mycelium.SeasonInfo.kind:type_name -> mycelium.SeasonKind
+	2,  // 6: mycelium.CatalogResponse.items:type_name -> mycelium.CatalogItem
+	9,  // 7: mycelium.SearchFilter.options:type_name -> mycelium.FilterOption
+	8,  // 8: mycelium.SearchFiltersResponse.filters:type_name -> mycelium.SearchFilter
+	81, // 9: mycelium.SearchRequest.filters:type_name -> mycelium.SearchRequest.FiltersEntry
+	2,  // 10: mycelium.SearchResponse.items:type_name -> mycelium.CatalogItem
+	3,  // 11: mycelium.MovieDetails.logo_meta:type_name -> mycelium.LogoMeta
+	0,  // 12: mycelium.LatestEpisode.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	5,  // 13: mycelium.SeriesDetails.seasons:type_name -> mycelium.SeasonInfo
+	3,  // 14: mycelium.SeriesDetails.logo_meta:type_name -> mycelium.LogoMeta
+	16, // 15: mycelium.SeriesDetails.latest_episode:type_name -> mycelium.LatestEpisode
+	0,  // 16: mycelium.SeriesDetails.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	0,  // 17: mycelium.EpisodeDetails.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	2,  // 18: mycelium.DetailsResponse.item:type_name -> mycelium.CatalogItem
+	15, // 19: mycelium.DetailsResponse.movie:type_name -> mycelium.MovieDetails
+	17, // 20: mycelium.DetailsResponse.series:type_name -> mycelium.SeriesDetails
+	18, // 21: mycelium.DetailsResponse.episode:type_name -> mycelium.EpisodeDetails
+	19, // 22: mycelium.DetailsResponse.live:type_name -> mycelium.LiveDetails
+	20, // 23: mycelium.DetailsResponse.video:type_name -> mycelium.VideoDetails
+	21, // 24: mycelium.DetailsResponse.music:type_name -> mycelium.MusicDetails
+	22, // 25: mycelium.DetailsResponse.podcast:type_name -> mycelium.PodcastDetails
+	2,  // 26: mycelium.BrowseResponse.items:type_name -> mycelium.CatalogItem
+	4,  // 27: mycelium.BrowseResponse.episodes:type_name -> mycelium.EpisodeInfo
+	26, // 28: mycelium.StreamsResponse.sources:type_name -> mycelium.StreamSource
+	82, // 29: mycelium.ResolveResponse.http_headers:type_name -> mycelium.ResolveResponse.HttpHeadersEntry
+	83, // 30: mycelium.ResolveResponse.extra:type_name -> mycelium.ResolveResponse.ExtraEntry
+	31, // 31: mycelium.ResolveStreamEvent.progress:type_name -> mycelium.ResolveProgress
+	30, // 32: mycelium.ResolveStreamEvent.result:type_name -> mycelium.ResolveResponse
+	0,  // 33: mycelium.ProgressRequest.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	0,  // 34: mycelium.ContinueWatchingItem.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	41, // 35: mycelium.ContinueWatchingResponse.items:type_name -> mycelium.ContinueWatchingItem
+	46, // 36: mycelium.PluginInfo.catalogs:type_name -> mycelium.CatalogDef
+	45, // 37: mycelium.PluginListResponse.plugins:type_name -> mycelium.PluginInfo
+	48, // 38: mycelium.GetPluginSettingsResponse.fields:type_name -> mycelium.PluginSettingField
+	56, // 39: mycelium.DownloadOptionsResponse.variants:type_name -> mycelium.DownloadVariant
+	57, // 40: mycelium.DownloadOptionsResponse.audio:type_name -> mycelium.DownloadTrack
+	57, // 41: mycelium.DownloadOptionsResponse.subtitles:type_name -> mycelium.DownloadTrack
+	0,  // 42: mycelium.CreateDownloadRequest.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	0,  // 43: mycelium.CreateDownloadItem.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	60, // 44: mycelium.CreateDownloadsRequest.items:type_name -> mycelium.CreateDownloadItem
+	63, // 45: mycelium.CreateDownloadsResponse.downloads:type_name -> mycelium.DownloadInfo
+	0,  // 46: mycelium.DownloadInfo.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	63, // 47: mycelium.ListDownloadsResponse.downloads:type_name -> mycelium.DownloadInfo
+	84, // 48: mycelium.MyListItem.extra:type_name -> mycelium.MyListItem.ExtraEntry
+	3,  // 49: mycelium.MyListItem.logo_meta:type_name -> mycelium.LogoMeta
+	68, // 50: mycelium.MyListResponse.items:type_name -> mycelium.MyListItem
+	68, // 51: mycelium.SetMyListItemRequest.item:type_name -> mycelium.MyListItem
+	2,  // 52: mycelium.NewEpisode.item:type_name -> mycelium.CatalogItem
+	0,  // 53: mycelium.NewEpisode.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	74, // 54: mycelium.NewEpisodesResponse.items:type_name -> mycelium.NewEpisode
+	2,  // 55: mycelium.CalendarEntry.item:type_name -> mycelium.CatalogItem
+	77, // 56: mycelium.CalendarResponse.entries:type_name -> mycelium.CalendarEntry
+	49, // 57: mycelium.PluginService.GetPluginSettings:input_type -> mycelium.GetPluginSettingsRequest
+	51, // 58: mycelium.PluginService.SavePluginSetting:input_type -> mycelium.SavePluginSettingRequest
+	53, // 59: mycelium.PluginService.TriggerRefresh:input_type -> mycelium.TriggerRefreshRequest
+	6,  // 60: mycelium.MediaPipeline.GetCatalog:input_type -> mycelium.CatalogRequest
+	10, // 61: mycelium.MediaPipeline.GetSearchFilters:input_type -> mycelium.SearchFiltersRequest
+	12, // 62: mycelium.MediaPipeline.Search:input_type -> mycelium.SearchRequest
+	14, // 63: mycelium.MediaPipeline.GetDetails:input_type -> mycelium.DetailsRequest
+	24, // 64: mycelium.MediaPipeline.Browse:input_type -> mycelium.BrowseRequest
+	27, // 65: mycelium.MediaPipeline.GetStreams:input_type -> mycelium.StreamsRequest
+	29, // 66: mycelium.MediaPipeline.ResolveStream:input_type -> mycelium.ResolveRequest
+	33, // 67: mycelium.MediaPipeline.UpdateProgress:input_type -> mycelium.ProgressRequest
+	39, // 68: mycelium.MediaPipeline.DeleteProgress:input_type -> mycelium.DeleteProgressRequest
+	42, // 69: mycelium.MediaPipeline.GetContinueWatching:input_type -> mycelium.ContinueWatchingRequest
+	44, // 70: mycelium.MediaPipeline.ListPlugins:input_type -> mycelium.PluginListRequest
+	55, // 71: mycelium.MediaPipeline.GetDownloadOptions:input_type -> mycelium.DownloadOptionsRequest
+	59, // 72: mycelium.MediaPipeline.CreateDownload:input_type -> mycelium.CreateDownloadRequest
+	64, // 73: mycelium.MediaPipeline.ListDownloads:input_type -> mycelium.ListDownloadsRequest
+	66, // 74: mycelium.MediaPipeline.CancelDownload:input_type -> mycelium.DownloadIdRequest
+	66, // 75: mycelium.MediaPipeline.DeleteDownload:input_type -> mycelium.DownloadIdRequest
+	61, // 76: mycelium.MediaPipeline.CreateDownloads:input_type -> mycelium.CreateDownloadsRequest
+	66, // 77: mycelium.MediaPipeline.AckDownloadFetched:input_type -> mycelium.DownloadIdRequest
+	35, // 78: mycelium.MediaPipeline.ReleasePlayback:input_type -> mycelium.ReleasePlaybackRequest
+	37, // 79: mycelium.MediaPipeline.WarmStream:input_type -> mycelium.WarmStreamRequest
+	69, // 80: mycelium.MediaPipeline.GetMyList:input_type -> mycelium.MyListRequest
+	71, // 81: mycelium.MediaPipeline.SetMyListItem:input_type -> mycelium.SetMyListItemRequest
+	73, // 82: mycelium.MediaPipeline.GetNewEpisodes:input_type -> mycelium.NewEpisodesRequest
+	76, // 83: mycelium.MediaPipeline.GetCalendar:input_type -> mycelium.CalendarRequest
+	50, // 84: mycelium.PluginService.GetPluginSettings:output_type -> mycelium.GetPluginSettingsResponse
+	52, // 85: mycelium.PluginService.SavePluginSetting:output_type -> mycelium.SavePluginSettingResponse
+	54, // 86: mycelium.PluginService.TriggerRefresh:output_type -> mycelium.TriggerRefreshResponse
+	7,  // 87: mycelium.MediaPipeline.GetCatalog:output_type -> mycelium.CatalogResponse
+	11, // 88: mycelium.MediaPipeline.GetSearchFilters:output_type -> mycelium.SearchFiltersResponse
+	13, // 89: mycelium.MediaPipeline.Search:output_type -> mycelium.SearchResponse
+	23, // 90: mycelium.MediaPipeline.GetDetails:output_type -> mycelium.DetailsResponse
+	25, // 91: mycelium.MediaPipeline.Browse:output_type -> mycelium.BrowseResponse
+	28, // 92: mycelium.MediaPipeline.GetStreams:output_type -> mycelium.StreamsResponse
+	32, // 93: mycelium.MediaPipeline.ResolveStream:output_type -> mycelium.ResolveStreamEvent
+	34, // 94: mycelium.MediaPipeline.UpdateProgress:output_type -> mycelium.ProgressResponse
+	40, // 95: mycelium.MediaPipeline.DeleteProgress:output_type -> mycelium.DeleteProgressResponse
+	43, // 96: mycelium.MediaPipeline.GetContinueWatching:output_type -> mycelium.ContinueWatchingResponse
+	47, // 97: mycelium.MediaPipeline.ListPlugins:output_type -> mycelium.PluginListResponse
+	58, // 98: mycelium.MediaPipeline.GetDownloadOptions:output_type -> mycelium.DownloadOptionsResponse
+	63, // 99: mycelium.MediaPipeline.CreateDownload:output_type -> mycelium.DownloadInfo
+	65, // 100: mycelium.MediaPipeline.ListDownloads:output_type -> mycelium.ListDownloadsResponse
+	67, // 101: mycelium.MediaPipeline.CancelDownload:output_type -> mycelium.DownloadActionResponse
+	67, // 102: mycelium.MediaPipeline.DeleteDownload:output_type -> mycelium.DownloadActionResponse
+	62, // 103: mycelium.MediaPipeline.CreateDownloads:output_type -> mycelium.CreateDownloadsResponse
+	67, // 104: mycelium.MediaPipeline.AckDownloadFetched:output_type -> mycelium.DownloadActionResponse
+	36, // 105: mycelium.MediaPipeline.ReleasePlayback:output_type -> mycelium.ReleasePlaybackResponse
+	38, // 106: mycelium.MediaPipeline.WarmStream:output_type -> mycelium.WarmStreamResponse
+	70, // 107: mycelium.MediaPipeline.GetMyList:output_type -> mycelium.MyListResponse
+	72, // 108: mycelium.MediaPipeline.SetMyListItem:output_type -> mycelium.SetMyListItemResponse
+	75, // 109: mycelium.MediaPipeline.GetNewEpisodes:output_type -> mycelium.NewEpisodesResponse
+	78, // 110: mycelium.MediaPipeline.GetCalendar:output_type -> mycelium.CalendarResponse
+	84, // [84:111] is the sub-list for method output_type
+	57, // [57:84] is the sub-list for method input_type
+	57, // [57:57] is the sub-list for extension type_name
+	57, // [57:57] is the sub-list for extension extendee
+	0,  // [0:57] is the sub-list for field type_name
 }
 
 func init() { file_media_proto_init() }
@@ -7157,13 +7431,14 @@ func file_media_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_media_proto_rawDesc), len(file_media_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      2,
 			NumMessages:   83,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
 		GoTypes:           file_media_proto_goTypes,
 		DependencyIndexes: file_media_proto_depIdxs,
+		EnumInfos:         file_media_proto_enumTypes,
 		MessageInfos:      file_media_proto_msgTypes,
 	}.Build()
 	File_media_proto = out.File

@@ -44,10 +44,10 @@ func TestFollowedSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = m.AddToMyList("a", MyListEntry{PluginID: "p", MediaID: "m1", MediaType: "movie"})
-	if err := m.UpsertProgress("b", "p", "s2_1_3", "s2", "Serie 2", "T", "", 10, 100, 0, nil, "", 0, 1, 3); err != nil {
+	if err := m.UpsertProgress("b", "p", "s2_1_3", "s2", "Serie 2", "T", "", 10, 100, 0, nil, "", 0, 1, 3, 0); err != nil {
 		t.Fatal(err)
 	}
-	_ = m.UpsertProgress("b", "p", "mov", "", "", "Film", "", 10, 100, 0, nil, "", 0, 0, 0)
+	_ = m.UpsertProgress("b", "p", "mov", "", "", "Film", "", 10, 100, 0, nil, "", 0, 0, 0, 0)
 	due, err := m.FollowedSeries(90, 1<<62)
 	if err != nil || len(due) != 2 {
 		t.Fatalf("followed = %v, %v; want s1 and s2", due, err)

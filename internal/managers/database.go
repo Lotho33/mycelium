@@ -151,6 +151,8 @@ func InitDB() error {
 	// season_number/episode_number: 0 for non-episodic items.
 	runMigration(db, `ALTER TABLE watch_history ADD COLUMN season_number INTEGER NOT NULL DEFAULT 0`)
 	runMigration(db, `ALTER TABLE watch_history ADD COLUMN episode_number INTEGER NOT NULL DEFAULT 0`)
+	// episode_numbering: gen.EpisodeNumbering of the series, 0 = unknown.
+	runMigration(db, `ALTER TABLE watch_history ADD COLUMN episode_numbering INTEGER NOT NULL DEFAULT 0`)
 
 	log.Println("🗄️ Database inizializzato (mycelium.db).")
 	DB = &DBManager{db: db}
@@ -176,7 +178,7 @@ func runMigration(db *sql.DB, query string) {
 
 // UpsertProgress records a watch-history entry. With a parentID, the
 // previous entry of the same series is replaced.
-func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, navigationContext, title, poster string, currentTime, totalTime float64, rating float64, genres []string, plot string, year int32, seasonNumber, episodeNumber int32) error {
+func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, navigationContext, title, poster string, currentTime, totalTime float64, rating float64, genres []string, plot string, year int32, seasonNumber, episodeNumber, episodeNumbering int32) error {
 	isCompleted := 0
 	if totalTime > 0 && (currentTime/totalTime) > 0.90 {
 		isCompleted = 1
@@ -185,8 +187,8 @@ func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, n
 
 	query := `
 		INSERT INTO watch_history
-		(client_id, provider_id, playable_id, parent_id, navigation_context, title, poster, progress_time, total_time, is_completed, rating, genres, plot, year, season_number, episode_number, last_updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		(client_id, provider_id, playable_id, parent_id, navigation_context, title, poster, progress_time, total_time, is_completed, rating, genres, plot, year, season_number, episode_number, episode_numbering, last_updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(client_id, provider_id, playable_id) DO UPDATE SET
 			parent_id          = excluded.parent_id,
 			-- keep-if-empty, same as title/poster below: a position-only
@@ -204,12 +206,13 @@ func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, n
 			year               = CASE WHEN excluded.year   > 0   THEN excluded.year   ELSE year   END,
 			season_number      = CASE WHEN excluded.season_number  > 0 THEN excluded.season_number  ELSE season_number  END,
 			episode_number     = CASE WHEN excluded.episode_number > 0 THEN excluded.episode_number ELSE episode_number END,
+			episode_numbering  = CASE WHEN excluded.episode_numbering > 0 THEN excluded.episode_numbering ELSE episode_numbering END,
 			last_updated       = CURRENT_TIMESTAMP
 	`
 	// The stale sibling row goes in the same transaction as the upsert, so the
 	// series is never momentarily missing.
 	if parentID == "" {
-		_, err := m.db.Exec(query, clientID, providerID, playableID, parentID, navigationContext, title, poster, currentTime, totalTime, isCompleted, rating, genresJoined, plot, year, seasonNumber, episodeNumber)
+		_, err := m.db.Exec(query, clientID, providerID, playableID, parentID, navigationContext, title, poster, currentTime, totalTime, isCompleted, rating, genresJoined, plot, year, seasonNumber, episodeNumber, episodeNumbering)
 		return err
 	}
 
@@ -225,7 +228,7 @@ func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, n
 	); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(query, clientID, providerID, playableID, parentID, navigationContext, title, poster, currentTime, totalTime, isCompleted, rating, genresJoined, plot, year, seasonNumber, episodeNumber); err != nil {
+	if _, err := tx.Exec(query, clientID, providerID, playableID, parentID, navigationContext, title, poster, currentTime, totalTime, isCompleted, rating, genresJoined, plot, year, seasonNumber, episodeNumber, episodeNumbering); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -248,6 +251,8 @@ type WatchHistoryEntry struct {
 	Year              int32    `json:"year,omitempty"`
 	SeasonNumber      int32    `json:"season_number,omitempty"`
 	EpisodeNumber     int32    `json:"episode_number,omitempty"`
+	// gen.EpisodeNumbering of the series; 0 = unknown.
+	EpisodeNumbering int32 `json:"episode_numbering,omitempty"`
 }
 
 // UpdateProgressPosition refines an existing row's position from
@@ -319,7 +324,7 @@ func (m *DBManager) GetContinueWatchingFor(clientID string, limit int, parentID,
 	// No minimum position: a title shows up as soon as it's opened; is_completed
 	// (set above 90%) drops it once finished.
 	rows, err := m.db.Query(`
-		SELECT provider_id, playable_id, parent_id, navigation_context, title, poster, logo_url, progress_time, total_time, last_updated, rating, genres, plot, year, season_number, episode_number
+		SELECT provider_id, playable_id, parent_id, navigation_context, title, poster, logo_url, progress_time, total_time, last_updated, rating, genres, plot, year, season_number, episode_number, episode_numbering
 		FROM watch_history
 		WHERE client_id = ? AND is_completed = 0
 		`+filter+`
@@ -335,7 +340,7 @@ func (m *DBManager) GetContinueWatchingFor(clientID string, limit int, parentID,
 	for rows.Next() {
 		var e WatchHistoryEntry
 		var genresJoined string
-		if err := rows.Scan(&e.ProviderID, &e.PlayableID, &e.ParentId, &e.NavigationContext, &e.Title, &e.Poster, &e.LogoURL, &e.ProgressTime, &e.TotalTime, &e.LastUpdated, &e.Rating, &genresJoined, &e.Plot, &e.Year, &e.SeasonNumber, &e.EpisodeNumber); err != nil {
+		if err := rows.Scan(&e.ProviderID, &e.PlayableID, &e.ParentId, &e.NavigationContext, &e.Title, &e.Poster, &e.LogoURL, &e.ProgressTime, &e.TotalTime, &e.LastUpdated, &e.Rating, &genresJoined, &e.Plot, &e.Year, &e.SeasonNumber, &e.EpisodeNumber, &e.EpisodeNumbering); err != nil {
 			return nil, err
 		}
 		if genresJoined != "" {

@@ -146,6 +146,7 @@ func (h *MediaHandler) CreateDownload(ctx context.Context, req *gen.CreateDownlo
 			StreamID: req.StreamId, MediaID: req.MediaId, ParentID: req.ParentId, Title: req.Title,
 			SeriesTitle: req.SeriesTitle, Poster: req.Poster,
 			SeasonNumber: req.SeasonNumber, EpisodeNumber: req.EpisodeNumber,
+			EpisodeNumbering: int32(req.EpisodeNumbering),
 		},
 		VariantID: req.VariantId, AudioIDs: req.AudioIds, SubtitleIDs: req.SubtitleIds,
 		NotBefore: req.NotBefore, UsePreferredHours: req.UsePreferredHours, UpgradeIfBetter: req.UpgradeIfBetter,
@@ -176,6 +177,7 @@ func (h *MediaHandler) CreateDownloads(ctx context.Context, req *gen.CreateDownl
 			StreamID: it.StreamId, MediaID: it.MediaId, ParentID: it.ParentId, Title: it.Title,
 			SeriesTitle: it.SeriesTitle, Poster: it.Poster,
 			SeasonNumber: it.SeasonNumber, EpisodeNumber: it.EpisodeNumber,
+			EpisodeNumbering: int32(it.EpisodeNumbering),
 		})
 	}
 	ins, total, err := downloads.M.CreateBatch(ctx, downloads.BatchRequest{
@@ -248,7 +250,8 @@ func downloadInfoProto(in *downloads.Info, base string) *gen.DownloadInfo {
 		DownloadId: in.ID, PluginId: in.PluginID, StreamId: in.StreamID, MediaId: in.MediaID,
 		ParentId: in.ParentID, Title: in.Title, SeriesTitle: in.SeriesTitle, Poster: in.Poster,
 		SeasonNumber: in.Season, EpisodeNumber: in.Episode, Status: in.Status, Error: in.Error,
-		Progress: in.Progress, EstimatedBytes: in.EstimatedBytes, FileBytes: in.FileBytes,
+		EpisodeNumbering: gen.EpisodeNumbering(in.Numbering),
+		Progress:         in.Progress, EstimatedBytes: in.EstimatedBytes, FileBytes: in.FileBytes,
 		QualityLabel: in.QualityLabel, AudioLanguages: in.AudioLangs, SubtitleLanguages: in.SubLangs,
 		CreatedAt: in.CreatedAt, ScheduledFor: in.ScheduledFor, CompletedAt: in.CompletedAt,
 		ExpiresAt: in.ExpiresAt, DurationSec: in.DurationSec, Container: "mkv",

@@ -481,6 +481,9 @@ type luaMeta struct {
 	Badge string  `json:"badge"`
 	// series details: the latest episode out
 	LatestEpisode latestEpisode `json:"latest_episode"`
+	// "seasonal" | "absolute" (see gen.EpisodeNumbering): on series details,
+	// episodes and cards.
+	EpisodeNumbering episodeNumbering `json:"episode_numbering"`
 
 	// episode-specific
 	ThumbnailURL string  `json:"thumbnail_url"`
@@ -499,6 +502,11 @@ type luaMeta struct {
 		EpisodeCount  int32  `json:"episode_count"`
 		Overview      string `json:"overview"`
 		SeasonAirDate string `json:"air_date"`
+		// "season" (default) | "episode_range": a block of episodes of an
+		// absolute-numbered series, first_episode..last_episode.
+		Kind         seasonKind `json:"kind"`
+		FirstEpisode flexInt    `json:"first_episode"`
+		LastEpisode  flexInt    `json:"last_episode"`
 	} `json:"seasons"`
 
 	// typed details
@@ -587,7 +595,8 @@ func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
 			FanartUrl:      lm.FanartURL,
 			LogoUrl:        lm.LogoURL,
 		}
-		sd.LatestEpisode = lm.LatestEpisode.proto()
+		sd.EpisodeNumbering = lm.seriesNumbering()
+		sd.LatestEpisode = lm.LatestEpisode.proto(sd.EpisodeNumbering)
 		for _, s := range lm.Seasons {
 			dirID := s.DirectoryID
 			if dirID == "" {
@@ -597,7 +606,7 @@ func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
 				log.Printf("[GetDetails] season %d %q has empty dirID, skipping", s.Number, s.Label)
 				continue
 			}
-			sd.Seasons = append(sd.Seasons, &gen.SeasonInfo{
+			si := &gen.SeasonInfo{
 				Number:       s.Number,
 				Label:        s.Label,
 				DirectoryId:  dirID,
@@ -606,7 +615,13 @@ func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
 				EpisodeCount: s.EpisodeCount,
 				Overview:     s.Overview,
 				AirDate:      s.SeasonAirDate,
-			})
+			}
+			if s.Kind.isRange() {
+				si.Kind = gen.SeasonKind_SEASON_KIND_EPISODE_RANGE
+				si.FirstEpisode = int32(min(max(s.FirstEpisode, 0), 1<<30))
+				si.LastEpisode = int32(min(max(s.LastEpisode, 0), 1<<30))
+			}
+			sd.Seasons = append(sd.Seasons, si)
 		}
 		if debugLog {
 			log.Printf("[GetDetails] SeriesDetails fanartUrl=%q", sd.FanartUrl)
@@ -614,14 +629,15 @@ func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
 		resp.Details = &gen.DetailsResponse_Series{Series: sd}
 	case models.TypeEpisode:
 		resp.Details = &gen.DetailsResponse_Episode{Episode: &gen.EpisodeDetails{
-			Plot:          lm.Plot,
-			ThumbnailUrl:  lm.ThumbnailURL,
-			AirDate:       lm.AirDate,
-			Duration:      lm.Duration,
-			Vote:          lm.Vote,
-			EpisodeNumber: lm.EpisodeNumber,
-			SeasonNumber:  lm.SeasonNumber,
-			ShowId:        lm.ShowID,
+			Plot:             lm.Plot,
+			ThumbnailUrl:     lm.ThumbnailURL,
+			AirDate:          lm.AirDate,
+			Duration:         lm.Duration,
+			Vote:             lm.Vote,
+			EpisodeNumber:    lm.EpisodeNumber,
+			SeasonNumber:     lm.SeasonNumber,
+			ShowId:           lm.ShowID,
+			EpisodeNumbering: gen.EpisodeNumbering(lm.EpisodeNumbering),
 		}}
 	case models.TypeLive:
 		resp.Details = &gen.DetailsResponse_Live{Live: &gen.LiveDetails{
@@ -694,25 +710,26 @@ func luaMetaToCatalogItem(lm luaMeta) *gen.CatalogItem {
 		posterURL = lm.ThumbnailURL
 	}
 	return &gen.CatalogItem{
-		Id:              lm.ID,
-		Title:           lm.Title,
-		MediaType:       lm.MediaType,
-		PosterUrl:       posterURL,
-		Year:            lm.Year,
-		Rating:          lm.Rating,
-		IsDir:           lm.IsDir,
-		ProviderId:      lm.ProviderID,
-		ShowId:          lm.ShowID,
-		ParentId:        lm.ParentID,
-		SeasonNumber:    lm.SeasonNumber,
-		EpisodeNumber:   lm.EpisodeNumber,
-		DirectStreamUrl: lm.DirectStream,
-		IsExternal:      lm.IsExternal,
-		Extra:           extra,
-		LogoUrl:         lm.LogoURL,
-		BannerUrl:       lm.BannerURL,
-		Rank:            int32(min(max(int(lm.Rank), 0), 999)),
-		Badge:           cardBadge(lm.Badge),
+		Id:               lm.ID,
+		Title:            lm.Title,
+		MediaType:        lm.MediaType,
+		PosterUrl:        posterURL,
+		Year:             lm.Year,
+		Rating:           lm.Rating,
+		IsDir:            lm.IsDir,
+		ProviderId:       lm.ProviderID,
+		ShowId:           lm.ShowID,
+		ParentId:         lm.ParentID,
+		SeasonNumber:     lm.SeasonNumber,
+		EpisodeNumber:    lm.EpisodeNumber,
+		DirectStreamUrl:  lm.DirectStream,
+		IsExternal:       lm.IsExternal,
+		Extra:            extra,
+		LogoUrl:          lm.LogoURL,
+		BannerUrl:        lm.BannerURL,
+		Rank:             int32(min(max(int(lm.Rank), 0), 999)),
+		Badge:            cardBadge(lm.Badge),
+		EpisodeNumbering: lm.seriesNumbering(),
 	}
 }
 
@@ -729,18 +746,19 @@ func luaMetasToCatalogItems(lms []luaMeta) []*gen.CatalogItem {
 
 func luaMetaToEpisodeInfo(lm luaMeta) *gen.EpisodeInfo {
 	return &gen.EpisodeInfo{
-		Id:            lm.ID,
-		Title:         lm.Title,
-		EpisodeNumber: lm.EpisodeNumber,
-		SeasonNumber:  lm.SeasonNumber,
-		ThumbnailUrl:  lm.ThumbnailURL,
-		AirDate:       lm.AirDate,
-		Duration:      lm.Duration,
-		Vote:          lm.Vote,
-		Plot:          lm.Plot,
-		ShowId:        lm.ShowID,
-		ParentId:      lm.ParentID,
-		Extra:         map[string]string(lm.Extra),
+		Id:               lm.ID,
+		Title:            lm.Title,
+		EpisodeNumber:    lm.EpisodeNumber,
+		SeasonNumber:     lm.SeasonNumber,
+		ThumbnailUrl:     lm.ThumbnailURL,
+		AirDate:          lm.AirDate,
+		Duration:         lm.Duration,
+		Vote:             lm.Vote,
+		Plot:             lm.Plot,
+		ShowId:           lm.ShowID,
+		ParentId:         lm.ParentID,
+		Extra:            map[string]string(lm.Extra),
+		EpisodeNumbering: gen.EpisodeNumbering(lm.EpisodeNumbering),
 	}
 }
 
@@ -873,9 +891,64 @@ func (l *latestEpisode) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (l latestEpisode) proto() *gen.LatestEpisode {
+func (l latestEpisode) proto(n gen.EpisodeNumbering) *gen.LatestEpisode {
 	if l.Episode <= 0 {
 		return nil
 	}
-	return &gen.LatestEpisode{SeasonNumber: max(l.Season, 0), EpisodeNumber: l.Episode, AirDate: l.AirDate}
+	return &gen.LatestEpisode{SeasonNumber: max(l.Season, 0), EpisodeNumber: l.Episode, AirDate: l.AirDate,
+		EpisodeNumbering: n}
+}
+
+// episodeNumbering is gen.EpisodeNumbering from Lua: "seasonal" / "absolute"
+// (any case), or the enum's number; anything else is UNSPECIFIED.
+type episodeNumbering gen.EpisodeNumbering
+
+func (n *episodeNumbering) UnmarshalJSON(b []byte) error {
+	*n = episodeNumbering(gen.EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED)
+	var str string
+	if json.Unmarshal(b, &str) != nil {
+		str = string(b)
+	}
+	switch strings.ToLower(strings.TrimSpace(str)) {
+	case "seasonal", "1":
+		*n = episodeNumbering(gen.EpisodeNumbering_EPISODE_NUMBERING_SEASONAL)
+	case "absolute", "2":
+		*n = episodeNumbering(gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE)
+	}
+	return nil
+}
+
+// seasonKind is gen.SeasonKind from Lua: "episode_range" (or 1) is a block
+// of episodes; anything else is a real season.
+type seasonKind gen.SeasonKind
+
+func (k *seasonKind) UnmarshalJSON(b []byte) error {
+	*k = seasonKind(gen.SeasonKind_SEASON_KIND_SEASON)
+	var str string
+	if json.Unmarshal(b, &str) != nil {
+		str = string(b)
+	}
+	switch strings.ToLower(strings.TrimSpace(str)) {
+	case "episode_range", "1":
+		*k = seasonKind(gen.SeasonKind_SEASON_KIND_EPISODE_RANGE)
+	}
+	return nil
+}
+
+func (k seasonKind) isRange() bool {
+	return gen.SeasonKind(k) == gen.SeasonKind_SEASON_KIND_EPISODE_RANGE
+}
+
+// seriesNumbering: the plugin's episode_numbering; a plugin that pages its
+// seasons as episode ranges without saying it numbers absolutely does.
+func (lm luaMeta) seriesNumbering() gen.EpisodeNumbering {
+	if n := gen.EpisodeNumbering(lm.EpisodeNumbering); n != gen.EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED {
+		return n
+	}
+	for _, s := range lm.Seasons {
+		if s.Kind.isRange() {
+			return gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE
+		}
+	}
+	return gen.EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED
 }

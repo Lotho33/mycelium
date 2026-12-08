@@ -444,7 +444,7 @@ func TestManager_BatchSeason(t *testing.T) {
 	o, _ := e.m.Options(context.Background(), "example", "e1", "p")
 	var items []ItemMeta
 	for i := 1; i <= 3; i++ {
-		items = append(items, ItemMeta{StreamID: "e" + string(rune('0'+i)), SeriesTitle: "Serie", SeasonNumber: 1, EpisodeNumber: int32(i)})
+		items = append(items, ItemMeta{StreamID: "e" + string(rune('0'+i)), SeriesTitle: "Serie", SeasonNumber: 1, EpisodeNumber: int32(i), EpisodeNumbering: numberingAbsolute})
 	}
 	ins, total, err := e.m.CreateBatch(context.Background(), BatchRequest{Owner: "p", PluginID: "example", Items: items,
 		VariantID: o.Variants[2].ID, AudioIDs: []string{o.Audio[0].ID}})
@@ -457,6 +457,9 @@ func TestManager_BatchSeason(t *testing.T) {
 	for _, in := range ins {
 		if in.QualityLabel != "480p" {
 			t.Fatalf("choice not applied to every episode: %+v", in)
+		}
+		if in.Numbering != numberingAbsolute {
+			t.Fatalf("episode numbering not stored: %+v", in)
 		}
 	}
 	e.set("download_quota_gb", "0.000001")

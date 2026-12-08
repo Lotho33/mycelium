@@ -1457,7 +1457,7 @@ function renderDownloads() {
                 <span class="dl-chevron">${icon('chevron')}</span>
             </summary>
             <div class="dl-episodes">${items.map(x => html`<div class="list-row">${dlItem(x,
-                `${x.season_number ? `S${x.season_number}E${x.episode_number} · ` : ''}${x.title}`, [])}</div>`)}</div>
+                `${x.episode_numbering === 2 && x.episode_number ? `E${x.episode_number} · ` : x.season_number ? `S${x.season_number}E${x.episode_number} · ` : ''}${x.title}`, [])}</div>`)}</div>
         </details>`;
     }));
 }

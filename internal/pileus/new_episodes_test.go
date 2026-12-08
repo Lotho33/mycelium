@@ -19,6 +19,7 @@ const newEpWatchHistory = `CREATE TABLE watch_history (
 	rating REAL NOT NULL DEFAULT 0, genres TEXT NOT NULL DEFAULT '', plot TEXT NOT NULL DEFAULT '',
 	year INTEGER NOT NULL DEFAULT 0, logo_url TEXT NOT NULL DEFAULT '',
 	season_number INTEGER NOT NULL DEFAULT 0, episode_number INTEGER NOT NULL DEFAULT 0,
+	episode_numbering INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (client_id, provider_id, playable_id));`
 
 func setupNewEpisodesDB(t *testing.T) *sql.DB {
@@ -82,7 +83,8 @@ func TestNewEpisodesFor(t *testing.T) {
 
 	// caught_up was checked with details: its card rides along.
 	card := seriesCard(luaMeta{ID: "ignored", Title: "Serie dalla scheda", FanartURL: "https://img.test/bg.jpg",
-		Plot: "Trama", SeasonNumber: 2, EpisodeNumber: 3}, "caught_up")
+		Plot: "Trama", SeasonNumber: 2, EpisodeNumber: 3,
+		EpisodeNumbering: episodeNumbering(gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE)}, "caught_up")
 	if err := managers.DB.SetSeriesCard("p", "caught_up", card); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +107,14 @@ func TestNewEpisodesFor(t *testing.T) {
 		it.Extra["fanart_url"] != "https://img.test/bg.jpg" || it.Extra["plot"] != "Trama" ||
 		it.EpisodeNumber != 0 || !it.IsDir || it.MediaType != "series" {
 		t.Errorf("caught_up card = %+v", it)
+	}
+	// The series' numbering comes from the card of the same check.
+	if n := got["caught_up"].EpisodeNumbering; n != gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE ||
+		got["caught_up"].Item.EpisodeNumbering != n {
+		t.Errorf("caught_up numbering = %v (card %v), want ABSOLUTE", n, got["caught_up"].Item.EpisodeNumbering)
+	}
+	if n := got["listed"].EpisodeNumbering; n != gen.EpisodeNumbering_EPISODE_NUMBERING_UNSPECIFIED {
+		t.Errorf("listed numbering = %v, want UNSPECIFIED (no check with details yet)", n)
 	}
 	if got["listed"].Item != nil {
 		t.Errorf("listed has no card yet: %+v", got["listed"].Item)
