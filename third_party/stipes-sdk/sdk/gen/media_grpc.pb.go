@@ -227,6 +227,11 @@ const (
 	MediaPipeline_SetMyListItem_FullMethodName       = "/mycelium.MediaPipeline/SetMyListItem"
 	MediaPipeline_GetNewEpisodes_FullMethodName      = "/mycelium.MediaPipeline/GetNewEpisodes"
 	MediaPipeline_GetCalendar_FullMethodName         = "/mycelium.MediaPipeline/GetCalendar"
+	MediaPipeline_PollRemote_FullMethodName          = "/mycelium.MediaPipeline/PollRemote"
+	MediaPipeline_ReportRemoteState_FullMethodName   = "/mycelium.MediaPipeline/ReportRemoteState"
+	MediaPipeline_ListRemoteTargets_FullMethodName   = "/mycelium.MediaPipeline/ListRemoteTargets"
+	MediaPipeline_SendRemoteCommand_FullMethodName   = "/mycelium.MediaPipeline/SendRemoteCommand"
+	MediaPipeline_WatchRemoteState_FullMethodName    = "/mycelium.MediaPipeline/WatchRemoteState"
 )
 
 // MediaPipelineClient is the client API for MediaPipeline service.
@@ -257,6 +262,12 @@ type MediaPipelineClient interface {
 	SetMyListItem(ctx context.Context, in *SetMyListItemRequest, opts ...grpc.CallOption) (*SetMyListItemResponse, error)
 	GetNewEpisodes(ctx context.Context, in *NewEpisodesRequest, opts ...grpc.CallOption) (*NewEpisodesResponse, error)
 	GetCalendar(ctx context.Context, in *CalendarRequest, opts ...grpc.CallOption) (*CalendarResponse, error)
+	// Remote control (see RemotePlayerState).
+	PollRemote(ctx context.Context, in *PollRemoteRequest, opts ...grpc.CallOption) (*PollRemoteResponse, error)
+	ReportRemoteState(ctx context.Context, in *ReportRemoteStateRequest, opts ...grpc.CallOption) (*ReportRemoteStateResponse, error)
+	ListRemoteTargets(ctx context.Context, in *ListRemoteTargetsRequest, opts ...grpc.CallOption) (*ListRemoteTargetsResponse, error)
+	SendRemoteCommand(ctx context.Context, in *SendRemoteCommandRequest, opts ...grpc.CallOption) (*SendRemoteCommandResponse, error)
+	WatchRemoteState(ctx context.Context, in *WatchRemoteStateRequest, opts ...grpc.CallOption) (*WatchRemoteStateResponse, error)
 }
 
 type mediaPipelineClient struct {
@@ -516,6 +527,56 @@ func (c *mediaPipelineClient) GetCalendar(ctx context.Context, in *CalendarReque
 	return out, nil
 }
 
+func (c *mediaPipelineClient) PollRemote(ctx context.Context, in *PollRemoteRequest, opts ...grpc.CallOption) (*PollRemoteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PollRemoteResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_PollRemote_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) ReportRemoteState(ctx context.Context, in *ReportRemoteStateRequest, opts ...grpc.CallOption) (*ReportRemoteStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportRemoteStateResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_ReportRemoteState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) ListRemoteTargets(ctx context.Context, in *ListRemoteTargetsRequest, opts ...grpc.CallOption) (*ListRemoteTargetsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRemoteTargetsResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_ListRemoteTargets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) SendRemoteCommand(ctx context.Context, in *SendRemoteCommandRequest, opts ...grpc.CallOption) (*SendRemoteCommandResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendRemoteCommandResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_SendRemoteCommand_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) WatchRemoteState(ctx context.Context, in *WatchRemoteStateRequest, opts ...grpc.CallOption) (*WatchRemoteStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WatchRemoteStateResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_WatchRemoteState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MediaPipelineServer is the server API for MediaPipeline service.
 // All implementations must embed UnimplementedMediaPipelineServer
 // for forward compatibility.
@@ -544,6 +605,12 @@ type MediaPipelineServer interface {
 	SetMyListItem(context.Context, *SetMyListItemRequest) (*SetMyListItemResponse, error)
 	GetNewEpisodes(context.Context, *NewEpisodesRequest) (*NewEpisodesResponse, error)
 	GetCalendar(context.Context, *CalendarRequest) (*CalendarResponse, error)
+	// Remote control (see RemotePlayerState).
+	PollRemote(context.Context, *PollRemoteRequest) (*PollRemoteResponse, error)
+	ReportRemoteState(context.Context, *ReportRemoteStateRequest) (*ReportRemoteStateResponse, error)
+	ListRemoteTargets(context.Context, *ListRemoteTargetsRequest) (*ListRemoteTargetsResponse, error)
+	SendRemoteCommand(context.Context, *SendRemoteCommandRequest) (*SendRemoteCommandResponse, error)
+	WatchRemoteState(context.Context, *WatchRemoteStateRequest) (*WatchRemoteStateResponse, error)
 	mustEmbedUnimplementedMediaPipelineServer()
 }
 
@@ -625,6 +692,21 @@ func (UnimplementedMediaPipelineServer) GetNewEpisodes(context.Context, *NewEpis
 }
 func (UnimplementedMediaPipelineServer) GetCalendar(context.Context, *CalendarRequest) (*CalendarResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCalendar not implemented")
+}
+func (UnimplementedMediaPipelineServer) PollRemote(context.Context, *PollRemoteRequest) (*PollRemoteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PollRemote not implemented")
+}
+func (UnimplementedMediaPipelineServer) ReportRemoteState(context.Context, *ReportRemoteStateRequest) (*ReportRemoteStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportRemoteState not implemented")
+}
+func (UnimplementedMediaPipelineServer) ListRemoteTargets(context.Context, *ListRemoteTargetsRequest) (*ListRemoteTargetsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRemoteTargets not implemented")
+}
+func (UnimplementedMediaPipelineServer) SendRemoteCommand(context.Context, *SendRemoteCommandRequest) (*SendRemoteCommandResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendRemoteCommand not implemented")
+}
+func (UnimplementedMediaPipelineServer) WatchRemoteState(context.Context, *WatchRemoteStateRequest) (*WatchRemoteStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WatchRemoteState not implemented")
 }
 func (UnimplementedMediaPipelineServer) mustEmbedUnimplementedMediaPipelineServer() {}
 func (UnimplementedMediaPipelineServer) testEmbeddedByValue()                       {}
@@ -1072,6 +1154,96 @@ func _MediaPipeline_GetCalendar_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MediaPipeline_PollRemote_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PollRemoteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).PollRemote(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_PollRemote_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).PollRemote(ctx, req.(*PollRemoteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_ReportRemoteState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportRemoteStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).ReportRemoteState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_ReportRemoteState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).ReportRemoteState(ctx, req.(*ReportRemoteStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_ListRemoteTargets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRemoteTargetsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).ListRemoteTargets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_ListRemoteTargets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).ListRemoteTargets(ctx, req.(*ListRemoteTargetsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_SendRemoteCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendRemoteCommandRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).SendRemoteCommand(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_SendRemoteCommand_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).SendRemoteCommand(ctx, req.(*SendRemoteCommandRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_WatchRemoteState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WatchRemoteStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).WatchRemoteState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_WatchRemoteState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).WatchRemoteState(ctx, req.(*WatchRemoteStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MediaPipeline_ServiceDesc is the grpc.ServiceDesc for MediaPipeline service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1170,6 +1342,26 @@ var MediaPipeline_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCalendar",
 			Handler:    _MediaPipeline_GetCalendar_Handler,
+		},
+		{
+			MethodName: "PollRemote",
+			Handler:    _MediaPipeline_PollRemote_Handler,
+		},
+		{
+			MethodName: "ReportRemoteState",
+			Handler:    _MediaPipeline_ReportRemoteState_Handler,
+		},
+		{
+			MethodName: "ListRemoteTargets",
+			Handler:    _MediaPipeline_ListRemoteTargets_Handler,
+		},
+		{
+			MethodName: "SendRemoteCommand",
+			Handler:    _MediaPipeline_SendRemoteCommand_Handler,
+		},
+		{
+			MethodName: "WatchRemoteState",
+			Handler:    _MediaPipeline_WatchRemoteState_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

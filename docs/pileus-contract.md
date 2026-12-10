@@ -309,6 +309,57 @@ day in the device's time zone.
 - `failed_plugins`: plugins that didn't answer — show what came back, and a
   quiet note.
 
+## Remote control (`PollRemote`, `SendRemoteCommand`, …)
+
+A phone (app or PWA) drives a Pileus TV on the same mycelium — never phone →
+TV directly. **Long polls**, no streams (the Vega gRPC-web client reads a
+response only when it ends): the server holds the call until there is
+something, or ~25 s. Set the client deadline above that (35 s). In memory
+only (`managers.RemoteHub`): a restart forgets it, the TVs' next poll brings
+it back.
+
+**TV** (the app open, inside a profile; stop in the background):
+- `PollRemote(after_seq, state, platform, navigation)` in a loop. Returns
+  the commands with `seq > after_seq` as soon as there are any (oldest
+  first), else none after ~25 s; `seq` = the newest for this TV — lower
+  than `after_seq` means the server restarted: start again from 0. The poll
+  is also the heartbeat (listed while seen in the last 40 s) and carries the
+  `state`.
+- `ReportRemoteState(state)` on a change a phone shows (play/pause, episode,
+  tracks, mute) and every few seconds while a player is open (position).
+- `platform`: `androidtv` | `vega` | `desktop` | `webtv`. `navigation`: the
+  TV can press the arrows/OK/Back for the phone (Android TV yes, Vega no).
+- `state.text_input`: a search field can take `text` now (false with a
+  player open).
+- Commands expire after 30 s if not picked up.
+
+**Phone**:
+- `ListRemoteTargets()`: the TVs online (not the caller), by name, with label, platform, navigation and last state; `lan` = this
+  caller may send commands (home network or Tailscale).
+- `SendRemoteCommand(target, command)`: `delivered` false with `reason`
+  `not_lan` | `offline` | `self` | `rate_limited` (20/s) | `empty`. The
+  server fills `seq`, `from_device_id`, `from_label`, `profile_id` from the
+  caller's token.
+- `WatchRemoteState(target, after_version)`: the state when newer than
+  `after_version` (0 = at once), else on the next change or after ~25 s;
+  `online` false once the TV stops polling.
+
+**Home network or Tailscale**: commands are accepted from a private source
+IP that reached the server at a local address (private IP, `.local`, bare
+host name), or from a Tailscale source IP (100.64/10, fd7a:115c:a1e0::/48)
+that dialed the server's tailnet address or MagicDNS name (`*.ts.net`, or its
+short form). Through a public domain (a reverse proxy): `not_lan`, even at
+home behind split DNS — on the safe side.
+
+Commands (`RemoteCommand.cmd`): `action` (`REMOTE_PLAY/PAUSE/TOGGLE/STOP/
+NEXT/PREVIOUS/MUTE/UNMUTE`, and `REMOTE_KEY_UP/DOWN/LEFT/RIGHT/OK/BACK/HOME`
+for `navigation` TVs), `seek_to` / `seek_by` (seconds), `audio_id`,
+`subtitle_id` (`""` = off), `text` (replaces the search query, ≤256 chars),
+`play` (`RemotePlay`: open this source on the TV — the fields of a Continue
+Watching resume; the TV rebuilds the episode list itself; `plugin_id` and
+`stream_id` required), `REMOTE_SKIP` (presses the skip prompt the state's
+`skip_label` names).
+
 ## Away from home (`GetServerInfo`)
 
 With *Accesso da fuori casa* on, or a Tailscale already on the machine

@@ -589,6 +589,7 @@ func RevokeDevice(deviceID string) error {
 	if err == nil {
 		forgetDeviceActive(deviceID)
 		managers.PlaybackLeases.ReleaseDevice(deviceID)
+		managers.RemoteHub.Forget(deviceID)
 		forgetDeviceAccess(deviceID)
 	}
 	return err
@@ -615,6 +616,7 @@ func DeleteDevice(deviceID string) error {
 	if err == nil {
 		forgetDeviceActive(deviceID)
 		managers.PlaybackLeases.ReleaseDevice(deviceID)
+		managers.RemoteHub.Forget(deviceID)
 		forgetDeviceAccess(deviceID)
 		downloads.M.DeleteOwner(deviceID) // its profile-less downloads
 	}
