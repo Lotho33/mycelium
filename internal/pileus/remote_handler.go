@@ -94,6 +94,8 @@ func remoteDefaultLabel(platform string) string {
 		return "Android TV"
 	case "vega":
 		return "Fire TV"
+	case "tizen":
+		return "Samsung TV"
 	case "desktop":
 		return "Computer"
 	case "web":
