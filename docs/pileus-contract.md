@@ -93,6 +93,31 @@ Client rules the server relies on (do not change without a coordinated bump):
 
 ---
 
+## Real upstream speed (adaptive bitrate)
+
+The pre-buffer and the read-ahead fill the warm cache before the player asks,
+so a player timing its own downloads measures the LAN, climbs to the top
+variant and, after a seek on a slow CDN node, waits seconds per segment. The
+server meters every upstream segment fetch per CDN host (time with at least
+one fetch in flight, so parallel fetches add up; window of ~20 s of transfer
+time, forgotten after 5 minutes idle) and hands the result to the player:
+
+- **`X-Mycelium-Upstream-Kbps`** on every `/proxy/segment.ts` response,
+  warm-cache hits included (listed in `Access-Control-Expose-Headers`).
+  Absent until there is a measure (≥ 0.5 s and 64 KB of transfer).
+- **`GET /proxy/upstream?uid=<uid>`** — `uid` is the playback session token
+  already in every proxied URL. Answers
+  `{"kbps": 3300, "max_height": 720}`: `max_height` is the tallest variant of
+  the session's master whose `BANDWIDTH × 1.3` the rate carries (the lowest
+  variant when none does; `0` = no measure or no master yet). 404 for an
+  unknown session. No signature needed; rate-limited like the proxy.
+
+The pre-buffer's fetches are metered too, so the first answer after
+`ResolveStream` already reflects the CDN. Client use: poll every few seconds
+while playing (and right after a seek) and cap the automatic quality to
+`max_height`; an explicit quality chosen by the user still wins. mpv (no ABR
+of its own) switches track the same way.
+
 ## Errors — gRPC status codes
 
 Backend failures are mapped (`wrapInternal`, `internal/pileus/media_handler.go`)

@@ -73,12 +73,13 @@ func getSegmentClient() *http.Client {
 		// segmentBodyIdle (proxy_segment_stream.go).
 		segmentClient = &http.Client{
 			Jar: jar,
-			Transport: newUpstreamTransport(upstreamTransportOpts{
+			// Metered: the real CDN speed for the player (upstream_rate.go).
+			Transport: metered(newUpstreamTransport(upstreamTransportOpts{
 				MaxIdleConns:          100,
 				MaxIdleConnsPerHost:   20,
 				IdleConnTimeout:       120 * time.Second,
 				ResponseHeaderTimeout: 15 * time.Second,
-			}),
+			})),
 		}
 	}
 	return segmentClient
@@ -114,12 +115,12 @@ func vpnClients(proxyURL string) (*http.Client, *http.Client) {
 
 	jar2, _ := cookiejar.New(nil)
 	// No total Timeout: see getSegmentClient.
-	segment := &http.Client{Jar: jar2, Transport: newUpstreamProxyTransport(proxyURL, upstreamTransportOpts{
+	segment := &http.Client{Jar: jar2, Transport: metered(newUpstreamProxyTransport(proxyURL, upstreamTransportOpts{
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   20,
 		IdleConnTimeout:       120 * time.Second,
 		ResponseHeaderTimeout: 15 * time.Second,
-	})}
+	}))}
 	// Proxy addresses come from the egress registry: a handful at most.
 	vpnPairs[proxyURL] = vpnPair{session, segment}
 	return session, segment

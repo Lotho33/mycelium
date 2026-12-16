@@ -327,6 +327,9 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 	// External subtitles (xsub) need a master to hang off: a top-level media
 	// playlist is wrapped in a one-variant master (proxy_subs.go).
 	isMaster := isMasterPlaylist(content)
+	if isMaster && !rendition {
+		noteSessionMaster(uidRaw, content)
+	}
 	extSubs := core.DecodeExtSubs(q.Get("xsub"))
 	if len(extSubs) > 0 && !isMaster && childIdx == "" && !rendition {
 		serveExtSubsWrapper(w, r, proxyBase, realURL, content, extSubs)
@@ -567,6 +570,17 @@ func ProxySegment(w http.ResponseWriter, r *http.Request) {
 		sess = nil
 	}
 
+	// The CDN's real speed for the player's ABR, cache hits included
+	// (upstream_rate.go).
+	var segHost string
+	if u, perr := url.Parse(realURL); perr == nil {
+		segHost = u.Host
+	}
+	setUpstreamRateHeader(w, segHost)
+	if q.Get("nr") != "1" {
+		noteSessionHost(uidRaw, segHost)
+	}
+
 	// Warm-cache hit: the ResolveStream pre-buffer, or a shared fetch whose
 	// first player had gone (proxy_segment_flight.go).
 	serveCached := func(body []byte, how string) {
@@ -643,10 +657,6 @@ func ProxySegment(w http.ResponseWriter, r *http.Request) {
 
 	// Cap concurrent upstream fetches per CDN host, so a player's start-of-
 	// stream burst doesn't trip a rate-limiting CDN.
-	var segHost string
-	if u, perr := url.Parse(realURL); perr == nil {
-		segHost = u.Host
-	}
 	gateAcquired, gerr := segAcquire(r.Context(), segHost)
 	if gerr != nil {
 		log.Printf("[proxy/segment] client gone while queued url=%s", logURL(realURL))
