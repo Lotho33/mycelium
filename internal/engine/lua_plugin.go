@@ -967,21 +967,30 @@ func (m *LuaPluginManager) resolveCatalogDefs(p *LuaPlugin) []LuaCatalogDef {
 	if !m.IsOperational(p.Manifest.ID) {
 		return p.Manifest.Exposes.Catalogs
 	}
+	if defs, ok := m.callCatalogList(p); ok {
+		return defs
+	}
+	return p.Manifest.Exposes.Catalogs
+}
+
+// callCatalogList runs the plugin's catalog_list; ok=false when it failed.
+func (m *LuaPluginManager) callCatalogList(p *LuaPlugin) ([]LuaCatalogDef, bool) {
 	raw, err := m.CallEntrypointJSON(p.Manifest.ID, EPGetCatalogList, nil, "")
 	if err != nil {
 		log.Printf("[lua] catalog_list %s: %v (using manifest)", p.Manifest.ID, err)
-		return p.Manifest.Exposes.Catalogs
+		return nil, false
 	}
 	var defs []LuaCatalogDef
 	if err := json.Unmarshal(raw, &defs); err != nil {
 		log.Printf("[lua] catalog_list %s: parse: %v (using manifest)", p.Manifest.ID, err)
-		return p.Manifest.Exposes.Catalogs
+		return nil, false
 	}
-	return defs
+	return defs, true
 }
 
-// ResolveCatalogDefs is the public version of resolveCatalogDefs for use by
-// other packages (e.g. pileus).
+// ResolveCatalogDefs is the catalog list for ListPlugins: like
+// resolveCatalogDefs, but it never waits on a busy Lua pool for more than a
+// moment — the last known list instead (catalog_defs_cache.go).
 func (m *LuaPluginManager) ResolveCatalogDefs(pluginID string) []LuaCatalogDef {
 	m.mu.RLock()
 	p, ok := m.plugins[pluginID]
@@ -989,7 +998,12 @@ func (m *LuaPluginManager) ResolveCatalogDefs(pluginID string) []LuaCatalogDef {
 	if !ok {
 		return nil
 	}
-	return m.resolveCatalogDefs(p)
+	if _, has := p.Manifest.Entrypoints[EPGetCatalogList]; !has || !m.IsOperational(pluginID) {
+		return p.Manifest.Exposes.Catalogs
+	}
+	return catalogDefs.get(pluginID, p.Manifest.Version,
+		func() ([]LuaCatalogDef, bool) { return m.callCatalogList(p) },
+		p.Manifest.Exposes.Catalogs)
 }
 
 // OnCatalogWarmed, when set, gets page 1 of every catalog the counts below
