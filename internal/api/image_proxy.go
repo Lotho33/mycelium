@@ -34,8 +34,12 @@ import (
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // Fetches an upstream image once, re-encodes it as WebP at the source's own
-// resolution and caches it on disk; the client picks the display size.
-// imgMaxDimension is only a guard against pathological sources. Conversion
+// resolution and caches it on disk. imgMaxDimension is only a guard against
+// pathological sources. An optional &w=<px> asks for a copy at most that
+// wide, rounded up to imgWidthLadder (a few cache entries per image, not one
+// per device): a TV box then downloads and decodes a 360 px card instead of
+// a 1500 px original. The sized copy is made from the full one when that is
+// already cached, so it costs no extra upstream fetch. Conversion
 // is lazy (on first request). On failure it serves the original bytes when
 // they are a raster image, else redirects to the original URL.
 
@@ -56,6 +60,24 @@ const (
 	// this often, not on every request.
 	imgTouchAfter = 24 * time.Hour
 )
+
+// imgWidthLadder: the widths a &w= request is rounded up to. Wider than the
+// last one = the full image.
+var imgWidthLadder = []int{160, 240, 360, 480, 720, 960, 1280}
+
+// imgWidthBucket maps the w parameter to a ladder width, 0 = full size.
+func imgWidthBucket(raw string) int {
+	w, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || w <= 0 {
+		return 0
+	}
+	for _, b := range imgWidthLadder {
+		if w <= b {
+			return b
+		}
+	}
+	return 0
+}
 
 var (
 	imgConvSem = make(chan struct{}, imgConversions())
@@ -154,7 +176,8 @@ func ImageProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cacheFile := imgCacheFile(upstream)
+	width := imgWidthBucket(r.URL.Query().Get("w"))
+	cacheFile := imgCacheFileW(upstream, width)
 
 	if imgServeCached(w, r, cacheFile, upstream) {
 		return
@@ -200,7 +223,7 @@ func ImageProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, srcLen, srcFmt, raw, _, err := imgFetchEncode(r, upstream)
+	out, srcLen, srcFmt, raw, _, err := imgFetchEncodeW(r, upstream, width)
 	if err != nil {
 		if raw != nil {
 			// Fetched but not re-encodable (animated, AVIF…): serve the bytes ourselves,
@@ -230,8 +253,12 @@ func ImageProxy(w http.ResponseWriter, r *http.Request) {
 		note = " (cache write failed)"
 	}
 
-	log.Printf("[img] converted %s  %dKB %s -> %dKB webp%s",
-		imgShortURL(upstream), srcLen/1024, srcFmt, len(out)/1024, note)
+	sized := ""
+	if width > 0 {
+		sized = fmt.Sprintf(" w%d", width)
+	}
+	log.Printf("[img] converted %s  %dKB %s -> %dKB webp%s%s",
+		imgShortURL(upstream), srcLen/1024, srcFmt, len(out)/1024, sized, note)
 	flight.out = out
 
 	imgServeHeaders(w)
@@ -277,8 +304,16 @@ func imgSelfTarget(upstream string) (inner, home, away string, ok bool) {
 
 // imgCacheFile is the disk cache entry of upstream's WebP (shared with the
 // prewarm, image_prewarm.go).
-func imgCacheFile(upstream string) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|q%d", upstream, imgWebPQuality)))
+func imgCacheFile(upstream string) string { return imgCacheFileW(upstream, 0) }
+
+// imgCacheFileW is the cache entry of the copy at most width px wide (0 =
+// full size, the same key as before sizes existed).
+func imgCacheFileW(upstream string, width int) string {
+	key := fmt.Sprintf("%s|q%d", upstream, imgWebPQuality)
+	if width > 0 {
+		key += fmt.Sprintf("|w%d", width)
+	}
+	sum := sha256.Sum256([]byte(key))
 	return filepath.Join(imageCacheDir(), hex.EncodeToString(sum[:])+".webp")
 }
 
@@ -358,6 +393,17 @@ func imgServeHeaders(w http.ResponseWriter) {
 // and format for logging. rawBody/rawContentType are set only when the fetch
 // succeeded but re-encoding failed, so the caller can serve the bytes.
 func imgFetchEncode(r *http.Request, upstream string) (out []byte, srcLen int, srcFmt string, rawBody []byte, rawContentType string, err error) {
+	return imgFetchEncodeW(r, upstream, 0)
+}
+
+// imgFetchEncodeW is imgFetchEncode for a copy at most width px wide (0 =
+// full size). The source is the cached full-size WebP when there is one.
+func imgFetchEncodeW(r *http.Request, upstream string, width int) (out []byte, srcLen int, srcFmt string, rawBody []byte, rawContentType string, err error) {
+	if width > 0 {
+		if full, ferr := os.ReadFile(imgCacheFile(upstream)); ferr == nil && len(full) > 0 {
+			return imgEncode(full, "", width)
+		}
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstream, nil)
 	if err != nil {
 		return nil, 0, "", nil, "", err
@@ -378,8 +424,17 @@ func imgFetchEncode(r *http.Request, upstream string) (out []byte, srcLen int, s
 	if err != nil {
 		return nil, 0, "", nil, "", err
 	}
+	return imgEncode(raw, resp.Header.Get("Content-Type"), width)
+}
+
+// imgEncode turns source bytes into WebP at most width px wide (0 = only
+// the imgMaxDimension guard).
+func imgEncode(raw []byte, rawContentType string, width int) (out []byte, srcLen int, srcFmt string, rawBody []byte, rawCT string, err error) {
 	srcLen = len(raw)
-	rawContentType = resp.Header.Get("Content-Type")
+	maxW := imgMaxDimension
+	if width > 0 && width < maxW {
+		maxW = width
+	}
 
 	// Check the declared dimensions first (see imgMaxSourcePixels).
 	if cfg, cfmt, cerr := image.DecodeConfig(bytes.NewReader(raw)); cerr == nil {
@@ -389,7 +444,7 @@ func imgFetchEncode(r *http.Request, upstream string) (out []byte, srcLen int, s
 		// Already WebP and no bigger than we'd scale to: nothing to gain from
 		// decoding and encoding it again (sites now ship ready-made WebP
 		// variants), only CPU — on a TV box, a lot of it.
-		if cfmt == "webp" && cfg.Width <= imgMaxDimension && cfg.Height <= imgMaxDimension {
+		if cfmt == "webp" && cfg.Width <= maxW && cfg.Height <= imgMaxDimension {
 			return raw, srcLen, "webp", nil, "", nil
 		}
 	}
@@ -400,7 +455,7 @@ func imgFetchEncode(r *http.Request, upstream string) (out []byte, srcLen int, s
 	}
 	srcFmt = format
 
-	dst := imgNormalize(src)
+	dst := imgNormalizeW(src, maxW)
 
 	var b bytes.Buffer
 	// Method 4: the library's balanced speed/size setting.
@@ -412,7 +467,10 @@ func imgFetchEncode(r *http.Request, upstream string) (out []byte, srcLen int, s
 
 // imgNormalize converts src to *image.NRGBA, scaling it down
 // (aspect-preserving, Catmull-Rom) only beyond imgMaxDimension.
-func imgNormalize(src image.Image) *image.NRGBA {
+func imgNormalize(src image.Image) *image.NRGBA { return imgNormalizeW(src, imgMaxDimension) }
+
+// imgNormalizeW also caps the width at maxW (≤ imgMaxDimension).
+func imgNormalizeW(src image.Image, maxW int) *image.NRGBA {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
 	if sw <= 0 || sh <= 0 {
@@ -420,7 +478,13 @@ func imgNormalize(src image.Image) *image.NRGBA {
 	}
 
 	dw, dh := sw, sh
-	if sw > imgMaxDimension || sh > imgMaxDimension {
+	if sw > maxW && sh*maxW/sw <= imgMaxDimension {
+		dw = maxW
+		dh = sh * maxW / sw
+		if dh < 1 {
+			dh = 1
+		}
+	} else if sw > imgMaxDimension || sh > imgMaxDimension {
 		if sw >= sh {
 			dw = imgMaxDimension
 			dh = sh * imgMaxDimension / sw

@@ -11,7 +11,7 @@ play video.
 |---|---|---|
 | gRPC-web bridge | `POST /grpc/<pkg.Service>/<Method>` | Hand-rolled bridge in `internal/pileus/grpcweb.go` — no external deps. Also answered at the bare method path (`POST /mycelium.AuthService/Login`) for grpc-web clients that drop the `/grpc` segment when resolving the method URL. |
 | HLS proxy | `GET /proxy/playlist.m3u8?…` / `GET /proxy/segment.ts?…` | Not auth-gated. All auth/context is **in the query string** (`data`, `origin`, `cookies`, `xhdr`, `sid`, `uid`, `vpn`/`egr`) so a bare `<video src>` works — no custom request headers. Responses carry `Access-Control-Allow-Origin: *`. |
-| Image proxy | `GET /img?u=<b64 url>` | Re-encodes to WebP, disk-cached, fail-open (302 to origin). |
+| Image proxy | `GET /img?u=<b64 url>[&w=<px>]` | Re-encodes to WebP, disk-cached, fail-open (302 to origin). `w` scales down to a width rounded up to 160/240/360/480/720/960/1280 (wider = full size). |
 
 The gRPC-web bridge:
 
