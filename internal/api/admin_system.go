@@ -120,6 +120,7 @@ func getPluginsInfo(w http.ResponseWriter, r *http.Request) {
 			"plugin_name":      mf.Name,
 			"plugin_type":      "lua",
 			"description":      mf.Description,
+			"version":          mf.Version,
 			"status":           status,
 			"is_active":        isActive,
 			"run_state":        runState,

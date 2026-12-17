@@ -992,7 +992,7 @@ function renderPluginHead() {
         ${pluginAvatar(pv.id, pluginName(pv.id, d))}
         <div class="ph-info">
             <div class="title"><h1>${pluginName(pv.id, d)}</h1><span class="pill ${st.cls}">${st.text}</span></div>
-            <span class="faint mono small">${pv.id}</span>
+            <span class="faint mono small">${pv.id}${d.version ? ` · v${String(d.version).replace(/^v/, '')}` : ''}</span>
             ${d.description ? html`<p class="muted">${d.description}</p>` : ''}
         </div>
         <div class="actions">
