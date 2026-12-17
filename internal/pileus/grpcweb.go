@@ -159,6 +159,11 @@ func serveGRPCWeb(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := grpcH2Client.Do(grpcReq)
 	if err != nil {
+		if r.Context().Err() != nil {
+			// The browser went away (a long poll such as PollRemote ends
+			// this way every time a tab closes or reloads): not an error.
+			return
+		}
 		log.Printf("[grpcweb] %s → upstream dial/RPC error (target %s): %v", r.URL.Path, grpcURL, err)
 		http.Error(w, "grpc-web bridge: upstream unavailable", http.StatusBadGateway)
 		return
