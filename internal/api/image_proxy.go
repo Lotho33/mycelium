@@ -465,11 +465,9 @@ func imgEncode(raw []byte, rawContentType string, width int) (out []byte, srcLen
 	return b.Bytes(), srcLen, srcFmt, nil, "", nil
 }
 
-// imgNormalize converts src to *image.NRGBA, scaling it down
+// imgNormalizeW converts src to *image.NRGBA, scaling it down
 // (aspect-preserving, Catmull-Rom) only beyond imgMaxDimension.
-func imgNormalize(src image.Image) *image.NRGBA { return imgNormalizeW(src, imgMaxDimension) }
-
-// imgNormalizeW also caps the width at maxW (≤ imgMaxDimension).
+// The width is also capped at maxW (≤ imgMaxDimension).
 func imgNormalizeW(src image.Image, maxW int) *image.NRGBA {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
