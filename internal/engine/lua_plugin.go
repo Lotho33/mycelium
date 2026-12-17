@@ -401,6 +401,8 @@ type LuaPlugin struct {
 	// taskQueued holds the functions with a run already running or waiting
 	// for taskMu, so a cron tick never stacks a second run of the same task.
 	taskQueued sync.Map
+	// backoff pauses scheduled tasks that keep failing (task_backoff.go).
+	backoff taskBackoff
 
 	// discardedStates counts entrypoint calls whose Lua state was discarded
 	// after a timeout (see callWithTimeout); exposed to the dashboard.
@@ -871,6 +873,9 @@ func (m *LuaPluginManager) runTaskNow(p *LuaPlugin, t LuaManifestTask) {
 		log.Printf("[lua] task %s/%s: skip (plugin non attivo: %s)", p.Manifest.ID, t.Function, m.RunStateOf(p.Manifest.ID))
 		return
 	}
+	if wait := p.backoff.paused(t.Function); wait > 0 {
+		return // logged when the pause started
+	}
 	if _, busy := p.taskQueued.LoadOrStore(t.Function, true); busy {
 		log.Printf("[lua] task %s/%s: skip (esecuzione precedente ancora in corso)", p.Manifest.ID, t.Function)
 		return
@@ -889,6 +894,9 @@ func (m *LuaPluginManager) runTaskNow(p *LuaPlugin, t LuaManifestTask) {
 	}()
 	_, err := m.CallEntrypoint(p.Manifest.ID, t.Function, nil, "")
 	m.RecordTaskResult(p.Manifest.ID, err == nil)
+	if pause := p.backoff.record(t.Function, err == nil); pause > 0 {
+		log.Printf("[lua] task %s/%s: fallito più volte di fila, le prossime esecuzioni programmate sono sospese per %s", p.Manifest.ID, t.Function, pause)
+	}
 	if err != nil {
 		log.Printf("[lua] task %s/%s: %v", p.Manifest.ID, t.Function, err)
 	} else {
