@@ -116,7 +116,7 @@ func (h *MediaHandler) PollRemote(ctx context.Context, req *gen.PollRemoteReques
 	if err != nil {
 		return nil, err
 	}
-	cmds, seq := managers.RemoteHub.Poll(ctx, deviceID, req.GetPlatform(), req.GetNavigation(),
+	cmds, seq := managers.RemoteHub.Poll(ctx, deviceID, profileIDFromCtx(ctx), req.GetPlatform(), req.GetNavigation(),
 		req.GetAfterSeq(), req.GetState(), managers.RemotePollWait)
 	return &gen.PollRemoteResponse{Commands: cmds, Seq: seq}, nil
 }
@@ -126,7 +126,7 @@ func (h *MediaHandler) ReportRemoteState(ctx context.Context, req *gen.ReportRem
 	if err != nil {
 		return nil, err
 	}
-	managers.RemoteHub.Report(deviceID, req.GetState())
+	managers.RemoteHub.Report(deviceID, profileIDFromCtx(ctx), req.GetState())
 	return &gen.ReportRemoteStateResponse{}, nil
 }
 
@@ -137,7 +137,7 @@ func (h *MediaHandler) ListRemoteTargets(ctx context.Context, _ *gen.ListRemoteT
 	}
 	resp := &gen.ListRemoteTargetsResponse{Lan: remoteTrusted(ctx)}
 	// By name, so the phone's list doesn't reshuffle with every poll.
-	targets := managers.RemoteHub.Targets(deviceID)
+	targets := managers.RemoteHub.Targets(deviceID, profileIDFromCtx(ctx))
 	labels := make(map[string]string, len(targets))
 	for _, t := range targets {
 		labels[t.DeviceID] = remoteLabel(t.DeviceID, t.Platform)
@@ -153,6 +153,7 @@ func (h *MediaHandler) ListRemoteTargets(ctx context.Context, _ *gen.ListRemoteT
 			State:      t.State,
 			LastSeen:   t.LastSeen.Unix(),
 			Navigation: t.Navigation,
+			Access:     t.Access,
 		})
 	}
 	return resp, nil
@@ -198,10 +199,10 @@ func (h *MediaHandler) SendRemoteCommand(ctx context.Context, req *gen.SendRemot
 			c.Text = c.Text[:256]
 		}
 		cmd.Cmd = c
-	default:
+	default: // access_request included: only RequestRemoteAccess makes one
 		return &gen.SendRemoteCommandResponse{Reason: "empty"}, nil
 	}
-	if reason := managers.RemoteHub.Send(deviceID, req.GetTargetDeviceId(), cmd); reason != "" {
+	if reason := managers.RemoteHub.Send(deviceID, profileIDFromCtx(ctx), req.GetTargetDeviceId(), cmd); reason != "" {
 		return &gen.SendRemoteCommandResponse{Reason: reason}, nil
 	}
 	return &gen.SendRemoteCommandResponse{Delivered: true}, nil
@@ -214,7 +215,7 @@ func validRemotePlay(p *gen.RemotePlay) bool {
 		return false
 	}
 	for _, s := range []string{p.PluginId, p.StreamId, p.SourceLabel, p.ParentId,
-		p.Title, p.ShowTitle, p.Poster, p.LiveMediaId} {
+		p.Title, p.ShowTitle, p.Poster, p.LiveMediaId, p.Backdrop} {
 		if len(s) > 2048 {
 			return false
 		}
@@ -226,9 +227,67 @@ func validRemotePlay(p *gen.RemotePlay) bool {
 }
 
 func (h *MediaHandler) WatchRemoteState(ctx context.Context, req *gen.WatchRemoteStateRequest) (*gen.WatchRemoteStateResponse, error) {
-	if _, err := remoteDeviceID(ctx); err != nil {
+	deviceID, err := remoteDeviceID(ctx)
+	if err != nil {
 		return nil, err
 	}
-	st, version, online := managers.RemoteHub.Watch(ctx, req.GetTargetDeviceId(), req.GetAfterVersion(), managers.RemotePollWait)
-	return &gen.WatchRemoteStateResponse{State: st, Version: version, Online: online}, nil
+	st, version, online, access := managers.RemoteHub.Watch(ctx, deviceID, profileIDFromCtx(ctx),
+		req.GetTargetDeviceId(), req.GetAfterVersion(), managers.RemotePollWait)
+	return &gen.WatchRemoteStateResponse{State: st, Version: version, Online: online, Access: access}, nil
+}
+
+// RequestRemoteAccess asks a TV on another profile to let this phone drive
+// it: the TV shows who asks and answers with AnswerRemoteAccess.
+func (h *MediaHandler) RequestRemoteAccess(ctx context.Context, req *gen.RequestRemoteAccessRequest) (*gen.RequestRemoteAccessResponse, error) {
+	deviceID, err := remoteDeviceID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !remoteTrusted(ctx) {
+		return &gen.RequestRemoteAccessResponse{Reason: "not_lan"}, nil
+	}
+	profileID := profileIDFromCtx(ctx)
+	cmd := &gen.RemoteCommand{
+		FromDeviceId: deviceID,
+		FromLabel:    remoteLabel(deviceID, ""),
+		ProfileId:    profileID,
+		Cmd: &gen.RemoteCommand_AccessRequest{AccessRequest: &gen.RemoteAccessRequest{
+			FromProfileName: remoteProfileName(profileID),
+		}},
+	}
+	access, reason := managers.RemoteHub.RequestAccess(deviceID, profileID, req.GetTargetDeviceId(), cmd)
+	if reason == "" && access == gen.RemoteAccess_REMOTE_ACCESS_PENDING {
+		log.Printf("[pileus/remote] %s chiede di comandare %s", deviceID, req.GetTargetDeviceId())
+	}
+	return &gen.RequestRemoteAccessResponse{Access: access, Reason: reason}, nil
+}
+
+// AnswerRemoteAccess is the TV's yes or no to a RemoteAccessRequest. The TV
+// is the caller: its token names it, so only that TV can answer.
+func (h *MediaHandler) AnswerRemoteAccess(ctx context.Context, req *gen.AnswerRemoteAccessRequest) (*gen.AnswerRemoteAccessResponse, error) {
+	deviceID, err := remoteDeviceID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !managers.RemoteHub.AnswerAccess(deviceID, req.GetFromDeviceId(), req.GetAllow()) {
+		return nil, status.Error(codes.FailedPrecondition, "nessuna richiesta in attesa da questo dispositivo")
+	}
+	verb := "rifiuta"
+	if req.GetAllow() {
+		verb = "accetta"
+	}
+	log.Printf("[pileus/remote] %s %s il telecomando di %s", deviceID, verb, req.GetFromDeviceId())
+	return &gen.AnswerRemoteAccessResponse{}, nil
+}
+
+// remoteProfileName is a profile's display name ("" when unknown).
+func remoteProfileName(profileID string) string {
+	if profileID == "" || managers.DB == nil {
+		return ""
+	}
+	var name string
+	if err := managers.DB.QueryRow(`SELECT name FROM pileus_profiles WHERE profile_id=?`, profileID).Scan(&name); err != nil {
+		return ""
+	}
+	return name
 }

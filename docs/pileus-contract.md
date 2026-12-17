@@ -362,12 +362,36 @@ it back.
 - `ListRemoteTargets()`: the TVs online (not the caller), by name, with label, platform, navigation and last state; `lan` = this
   caller may send commands (home network or Tailscale).
 - `SendRemoteCommand(target, command)`: `delivered` false with `reason`
-  `not_lan` | `offline` | `self` | `rate_limited` (20/s) | `empty`. The
+  `not_lan` | `offline` | `self` | `rate_limited` (20/s) | `empty` |
+  `not_allowed` (another profile, see Profiles). The
   server fills `seq`, `from_device_id`, `from_label`, `profile_id` from the
   caller's token.
 - `WatchRemoteState(target, after_version)`: the state when newer than
   `after_version` (0 = at once), else on the next change or after ~25 s;
   `online` false once the TV stops polling.
+
+**Profiles** (`RemoteTarget.access`, `WatchRemoteStateResponse.access`):
+the TV's profile is the `x-profile-id` of its polls (none = the picker).
+- `OPEN`: the TV is on the caller's profile, or on the picker — full state,
+  every command.
+- `LOCKED`: another profile. The state carries only `profile_name` (show
+  "in uso da <nome>"), commands answer `not_allowed`. The phone can ask with
+  `RequestRemoteAccess(target)` → `PENDING`.
+- The TV receives a command with `access_request` (`from_label`,
+  `from_profile_name`, `from_device_id`): show "<from_label> (<profilo>)
+  vuole usare il telecomando — Consenti / Rifiuta" and answer
+  `AnswerRemoteAccess(from_device_id, allow)` within 60 s (later:
+  `FAILED_PRECONDITION`). A TV that ignores it leaves the phone `PENDING`
+  until it expires (60 s) back to `LOCKED`.
+- `GRANTED`: that phone (that device only) sees and drives the TV while the
+  TV stays on the same profile and the phone keeps using it (2 h from its
+  last command). `DENIED`: the TV said no; a new request is possible after
+  60 s.
+- `UNSPECIFIED`: an older server without these rules — treat as `OPEN`.
+
+`state.backdrop` / `RemotePlay.backdrop`: a landscape image of what is
+playing (the episode still, else the backdrop) for the phone's remote; the
+TV fills it, the phone falls back to `poster`.
 
 **Home network or Tailscale**: commands are accepted from a private source
 IP that reached the server at a local address (private IP, `.local`, bare

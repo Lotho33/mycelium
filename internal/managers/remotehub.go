@@ -28,6 +28,13 @@ const (
 	remoteQueueMax = 64
 	// remoteRate: commands per second a phone may send (held ±10 keys).
 	remoteRate = 20
+	// remoteGrantTTL: a phone granted by a TV on another profile keeps
+	// control this long after its last command (and while the TV stays on
+	// that profile).
+	remoteGrantTTL = 2 * time.Hour
+	// remoteAskTTL: an access request unanswered by then is dropped; a
+	// refusal blocks a new request for as long.
+	remoteAskTTL = time.Minute
 )
 
 type remoteQueued struct {
@@ -35,15 +42,30 @@ type remoteQueued struct {
 	at  time.Time
 }
 
+type remoteGrant struct {
+	profileID string // the TV's profile when it said yes
+	until     time.Time
+}
+
+type remoteAsk struct {
+	at     time.Time
+	denied bool
+}
+
 type remoteTarget struct {
 	deviceID   string
 	platform   string
 	navigation bool
-	lastSeen   time.Time
-	seq        int64
-	queue      []remoteQueued
-	state      *gen.RemotePlayerState
-	version    int64
+	// profileID is the profile active on the TV ("" = the picker), from its
+	// polls' authenticated x-profile-id.
+	profileID string
+	grants    map[string]remoteGrant // phone device id → grant
+	asks      map[string]remoteAsk   // phone device id → request
+	lastSeen  time.Time
+	seq       int64
+	queue     []remoteQueued
+	state     *gen.RemotePlayerState
+	version   int64
 	// wake is closed and replaced whenever a command is queued or the state
 	// changes, waking the long polls waiting on it.
 	wake chan struct{}
@@ -106,6 +128,55 @@ func (h *remoteHub) pending(t *remoteTarget, afterSeq int64) []*gen.RemoteComman
 	return out
 }
 
+// setProfile records the TV's active profile; a change drops the grants
+// given on the previous one.
+func (h *remoteHub) setProfile(t *remoteTarget, profileID string) {
+	if t.profileID == profileID {
+		return
+	}
+	t.profileID = profileID
+	t.grants, t.asks = nil, nil
+	t.version++
+	t.notify()
+}
+
+// access is what sender, on senderProfile, may do with t.
+func (h *remoteHub) access(t *remoteTarget, sender, senderProfile string) gen.RemoteAccess {
+	if t.profileID == "" || t.profileID == senderProfile {
+		return gen.RemoteAccess_REMOTE_ACCESS_OPEN
+	}
+	now := h.now()
+	if g, ok := t.grants[sender]; ok {
+		if g.profileID == t.profileID && now.Before(g.until) {
+			return gen.RemoteAccess_REMOTE_ACCESS_GRANTED
+		}
+		delete(t.grants, sender)
+	}
+	if a, ok := t.asks[sender]; ok {
+		if now.Sub(a.at) < remoteAskTTL {
+			if a.denied {
+				return gen.RemoteAccess_REMOTE_ACCESS_DENIED
+			}
+			return gen.RemoteAccess_REMOTE_ACCESS_PENDING
+		}
+		delete(t.asks, sender)
+	}
+	return gen.RemoteAccess_REMOTE_ACCESS_LOCKED
+}
+
+func remoteAllowed(a gen.RemoteAccess) bool {
+	return a == gen.RemoteAccess_REMOTE_ACCESS_OPEN || a == gen.RemoteAccess_REMOTE_ACCESS_GRANTED
+}
+
+// visibleState is st as a phone with access a sees it: without access only
+// whose profile the TV is on, nothing of what it shows.
+func visibleState(st *gen.RemotePlayerState, a gen.RemoteAccess) *gen.RemotePlayerState {
+	if st == nil || remoteAllowed(a) {
+		return st
+	}
+	return &gen.RemotePlayerState{ProfileName: st.GetProfileName()}
+}
+
 func (h *remoteHub) setState(t *remoteTarget, st *gen.RemotePlayerState) {
 	if st == nil {
 		return
@@ -118,7 +189,8 @@ func (h *remoteHub) setState(t *remoteTarget, st *gen.RemotePlayerState) {
 // Poll is a TV's long poll: it records the TV as online (with its state, if
 // sent) and returns the commands after afterSeq as soon as there are any, or
 // none after wait (or when ctx ends).
-func (h *remoteHub) Poll(ctx context.Context, deviceID, platform string, navigation bool, afterSeq int64, st *gen.RemotePlayerState, wait time.Duration) ([]*gen.RemoteCommand, int64) {
+// profileID is the TV's active profile ("" = picker).
+func (h *remoteHub) Poll(ctx context.Context, deviceID, profileID, platform string, navigation bool, afterSeq int64, st *gen.RemotePlayerState, wait time.Duration) ([]*gen.RemoteCommand, int64) {
 	h.startGC()
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
@@ -128,6 +200,7 @@ func (h *remoteHub) Poll(ctx context.Context, deviceID, platform string, navigat
 		t.lastSeen = h.now()
 		t.platform = platform
 		t.navigation = navigation
+		h.setProfile(t, profileID)
 		if st != nil {
 			h.setState(t, st)
 			st = nil // once
@@ -149,11 +222,12 @@ func (h *remoteHub) Poll(ctx context.Context, deviceID, platform string, navigat
 }
 
 // Report records a TV's state outside a poll (a change worth sending now).
-func (h *remoteHub) Report(deviceID string, st *gen.RemotePlayerState) {
+func (h *remoteHub) Report(deviceID, profileID string, st *gen.RemotePlayerState) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.target(deviceID)
 	t.lastSeen = h.now()
+	h.setProfile(t, profileID)
 	h.setState(t, st)
 }
 
@@ -163,12 +237,13 @@ type RemoteTargetInfo struct {
 	Platform   string
 	Navigation bool
 	LastSeen   time.Time
-	State      *gen.RemotePlayerState
+	State      *gen.RemotePlayerState // as the caller may see it
+	Access     gen.RemoteAccess
 }
 
-// Targets lists the TVs online, except exclude (the caller), most recently
-// seen first.
-func (h *remoteHub) Targets(exclude string) []RemoteTargetInfo {
+// Targets lists the TVs online, except exclude (the caller, on
+// callerProfile), most recently seen first.
+func (h *remoteHub) Targets(exclude, callerProfile string) []RemoteTargetInfo {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []RemoteTargetInfo
@@ -176,20 +251,42 @@ func (h *remoteHub) Targets(exclude string) []RemoteTargetInfo {
 		if id == exclude || !h.online(t) {
 			continue
 		}
-		out = append(out, RemoteTargetInfo{id, t.platform, t.navigation, t.lastSeen, t.state})
+		a := h.access(t, exclude, callerProfile)
+		out = append(out, RemoteTargetInfo{id, t.platform, t.navigation, t.lastSeen, visibleState(t.state, a), a})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastSeen.After(out[j].LastSeen) })
 	return out
 }
 
-// Send queues cmd for target from sender. reason is "" when queued, else
-// "offline", "self" or "rate_limited". The command's seq is set here.
-func (h *remoteHub) Send(sender, target string, cmd *gen.RemoteCommand) (reason string) {
+// Send queues cmd for target from sender, on senderProfile. reason is ""
+// when queued, else "offline", "self", "rate_limited" or "not_allowed". The
+// command's seq is set here.
+func (h *remoteHub) Send(sender, senderProfile, target string, cmd *gen.RemoteCommand) (reason string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if sender == target {
 		return "self"
 	}
+	if reason := h.allowSenderLocked(sender); reason != "" {
+		return reason
+	}
+	t := h.targets[target]
+	if t == nil || !h.online(t) {
+		return "offline"
+	}
+	a := h.access(t, sender, senderProfile)
+	if !remoteAllowed(a) {
+		return "not_allowed"
+	}
+	if a == gen.RemoteAccess_REMOTE_ACCESS_GRANTED {
+		t.grants[sender] = remoteGrant{profileID: t.profileID, until: h.now().Add(remoteGrantTTL)}
+	}
+	h.queueLocked(t, cmd)
+	return ""
+}
+
+// allowSenderLocked applies the per-phone rate limit.
+func (h *remoteHub) allowSenderLocked(sender string) (reason string) {
 	now := h.now()
 	s := h.senders[sender]
 	if s == nil || now.Sub(s.windowStart) >= time.Second {
@@ -200,24 +297,80 @@ func (h *remoteHub) Send(sender, target string, cmd *gen.RemoteCommand) (reason 
 		return "rate_limited"
 	}
 	s.count++
-	t := h.targets[target]
-	if t == nil || !h.online(t) {
-		return "offline"
-	}
+	return ""
+}
+
+func (h *remoteHub) queueLocked(t *remoteTarget, cmd *gen.RemoteCommand) {
 	t.seq++
 	cmd.Seq = t.seq
-	t.queue = append(t.queue, remoteQueued{cmd: cmd, at: now})
+	t.queue = append(t.queue, remoteQueued{cmd: cmd, at: h.now()})
 	if len(t.queue) > remoteQueueMax {
 		t.queue = t.queue[len(t.queue)-remoteQueueMax:]
 	}
 	t.notify()
-	return ""
+}
+
+// RequestAccess asks target, on another profile, to let sender drive it:
+// cmd (an access_request, identity filled in by the caller) goes to the TV.
+// It returns the access after the call; reason as Send's.
+func (h *remoteHub) RequestAccess(sender, senderProfile, target string, cmd *gen.RemoteCommand) (gen.RemoteAccess, string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if sender == target {
+		return gen.RemoteAccess_REMOTE_ACCESS_UNSPECIFIED, "self"
+	}
+	t := h.targets[target]
+	if t == nil || !h.online(t) {
+		return gen.RemoteAccess_REMOTE_ACCESS_UNSPECIFIED, "offline"
+	}
+	a := h.access(t, sender, senderProfile)
+	if a != gen.RemoteAccess_REMOTE_ACCESS_LOCKED {
+		return a, "" // nothing to ask, already asked, or refused a moment ago
+	}
+	if reason := h.allowSenderLocked(sender); reason != "" {
+		return a, reason
+	}
+	if t.asks == nil {
+		t.asks = map[string]remoteAsk{}
+	}
+	t.asks[sender] = remoteAsk{at: h.now()}
+	h.queueLocked(t, cmd)
+	t.version++ // the TV's watchers see the request pending
+	return gen.RemoteAccess_REMOTE_ACCESS_PENDING, ""
+}
+
+// AnswerAccess is tv's answer to from's pending request. false when there
+// was no such request (expired, or never made).
+func (h *remoteHub) AnswerAccess(tv, from string, allow bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.targets[tv]
+	if t == nil {
+		return false
+	}
+	ask, ok := t.asks[from]
+	if !ok || ask.denied || h.now().Sub(ask.at) >= remoteAskTTL {
+		return false
+	}
+	if allow {
+		delete(t.asks, from)
+		if t.grants == nil {
+			t.grants = map[string]remoteGrant{}
+		}
+		t.grants[from] = remoteGrant{profileID: t.profileID, until: h.now().Add(remoteGrantTTL)}
+	} else {
+		t.asks[from] = remoteAsk{at: h.now(), denied: true}
+	}
+	t.version++
+	t.notify()
+	return true
 }
 
 // Watch is a phone's long poll on a TV's state: it answers at once when the
 // state is newer than afterVersion (or afterVersion is 0), else on the next
-// change, or after wait with the current state.
-func (h *remoteHub) Watch(ctx context.Context, target string, afterVersion int64, wait time.Duration) (st *gen.RemotePlayerState, version int64, online bool) {
+// change, or after wait with the current state. The state is the one caller
+// (on callerProfile) may see, with its access.
+func (h *remoteHub) Watch(ctx context.Context, caller, callerProfile, target string, afterVersion int64, wait time.Duration) (st *gen.RemotePlayerState, version int64, online bool, access gen.RemoteAccess) {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	for {
@@ -225,20 +378,21 @@ func (h *remoteHub) Watch(ctx context.Context, target string, afterVersion int64
 		t := h.targets[target]
 		if t == nil {
 			h.mu.Unlock()
-			return nil, 0, false
+			return nil, 0, false, gen.RemoteAccess_REMOTE_ACCESS_UNSPECIFIED
 		}
-		st, version, online = t.state, t.version, h.online(t)
+		access = h.access(t, caller, callerProfile)
+		st, version, online = visibleState(t.state, access), t.version, h.online(t)
 		wake := t.wake
 		h.mu.Unlock()
 		if afterVersion == 0 || version > afterVersion || !online {
-			return st, version, online
+			return st, version, online, access
 		}
 		select {
 		case <-wake:
 		case <-deadline.C:
-			return st, version, online
+			return st, version, online, access
 		case <-ctx.Done():
-			return st, version, online
+			return st, version, online, access
 		}
 	}
 }
@@ -252,6 +406,10 @@ func (h *remoteHub) Forget(deviceID string) {
 		delete(h.targets, deviceID)
 	}
 	delete(h.senders, deviceID)
+	for _, t := range h.targets {
+		delete(t.grants, deviceID)
+		delete(t.asks, deviceID)
+	}
 }
 
 // gc drops TVs not seen for a while and idle senders (called periodically).

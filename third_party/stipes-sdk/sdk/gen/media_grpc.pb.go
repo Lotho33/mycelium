@@ -232,6 +232,8 @@ const (
 	MediaPipeline_ListRemoteTargets_FullMethodName   = "/mycelium.MediaPipeline/ListRemoteTargets"
 	MediaPipeline_SendRemoteCommand_FullMethodName   = "/mycelium.MediaPipeline/SendRemoteCommand"
 	MediaPipeline_WatchRemoteState_FullMethodName    = "/mycelium.MediaPipeline/WatchRemoteState"
+	MediaPipeline_RequestRemoteAccess_FullMethodName = "/mycelium.MediaPipeline/RequestRemoteAccess"
+	MediaPipeline_AnswerRemoteAccess_FullMethodName  = "/mycelium.MediaPipeline/AnswerRemoteAccess"
 )
 
 // MediaPipelineClient is the client API for MediaPipeline service.
@@ -268,6 +270,8 @@ type MediaPipelineClient interface {
 	ListRemoteTargets(ctx context.Context, in *ListRemoteTargetsRequest, opts ...grpc.CallOption) (*ListRemoteTargetsResponse, error)
 	SendRemoteCommand(ctx context.Context, in *SendRemoteCommandRequest, opts ...grpc.CallOption) (*SendRemoteCommandResponse, error)
 	WatchRemoteState(ctx context.Context, in *WatchRemoteStateRequest, opts ...grpc.CallOption) (*WatchRemoteStateResponse, error)
+	RequestRemoteAccess(ctx context.Context, in *RequestRemoteAccessRequest, opts ...grpc.CallOption) (*RequestRemoteAccessResponse, error)
+	AnswerRemoteAccess(ctx context.Context, in *AnswerRemoteAccessRequest, opts ...grpc.CallOption) (*AnswerRemoteAccessResponse, error)
 }
 
 type mediaPipelineClient struct {
@@ -577,6 +581,26 @@ func (c *mediaPipelineClient) WatchRemoteState(ctx context.Context, in *WatchRem
 	return out, nil
 }
 
+func (c *mediaPipelineClient) RequestRemoteAccess(ctx context.Context, in *RequestRemoteAccessRequest, opts ...grpc.CallOption) (*RequestRemoteAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestRemoteAccessResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_RequestRemoteAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) AnswerRemoteAccess(ctx context.Context, in *AnswerRemoteAccessRequest, opts ...grpc.CallOption) (*AnswerRemoteAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AnswerRemoteAccessResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_AnswerRemoteAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MediaPipelineServer is the server API for MediaPipeline service.
 // All implementations must embed UnimplementedMediaPipelineServer
 // for forward compatibility.
@@ -611,6 +635,8 @@ type MediaPipelineServer interface {
 	ListRemoteTargets(context.Context, *ListRemoteTargetsRequest) (*ListRemoteTargetsResponse, error)
 	SendRemoteCommand(context.Context, *SendRemoteCommandRequest) (*SendRemoteCommandResponse, error)
 	WatchRemoteState(context.Context, *WatchRemoteStateRequest) (*WatchRemoteStateResponse, error)
+	RequestRemoteAccess(context.Context, *RequestRemoteAccessRequest) (*RequestRemoteAccessResponse, error)
+	AnswerRemoteAccess(context.Context, *AnswerRemoteAccessRequest) (*AnswerRemoteAccessResponse, error)
 	mustEmbedUnimplementedMediaPipelineServer()
 }
 
@@ -707,6 +733,12 @@ func (UnimplementedMediaPipelineServer) SendRemoteCommand(context.Context, *Send
 }
 func (UnimplementedMediaPipelineServer) WatchRemoteState(context.Context, *WatchRemoteStateRequest) (*WatchRemoteStateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WatchRemoteState not implemented")
+}
+func (UnimplementedMediaPipelineServer) RequestRemoteAccess(context.Context, *RequestRemoteAccessRequest) (*RequestRemoteAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestRemoteAccess not implemented")
+}
+func (UnimplementedMediaPipelineServer) AnswerRemoteAccess(context.Context, *AnswerRemoteAccessRequest) (*AnswerRemoteAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AnswerRemoteAccess not implemented")
 }
 func (UnimplementedMediaPipelineServer) mustEmbedUnimplementedMediaPipelineServer() {}
 func (UnimplementedMediaPipelineServer) testEmbeddedByValue()                       {}
@@ -1244,6 +1276,42 @@ func _MediaPipeline_WatchRemoteState_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MediaPipeline_RequestRemoteAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestRemoteAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).RequestRemoteAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_RequestRemoteAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).RequestRemoteAccess(ctx, req.(*RequestRemoteAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_AnswerRemoteAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AnswerRemoteAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).AnswerRemoteAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_AnswerRemoteAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).AnswerRemoteAccess(ctx, req.(*AnswerRemoteAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MediaPipeline_ServiceDesc is the grpc.ServiceDesc for MediaPipeline service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1362,6 +1430,14 @@ var MediaPipeline_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "WatchRemoteState",
 			Handler:    _MediaPipeline_WatchRemoteState_Handler,
+		},
+		{
+			MethodName: "RequestRemoteAccess",
+			Handler:    _MediaPipeline_RequestRemoteAccess_Handler,
+		},
+		{
+			MethodName: "AnswerRemoteAccess",
+			Handler:    _MediaPipeline_AnswerRemoteAccess_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
