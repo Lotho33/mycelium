@@ -90,3 +90,19 @@ func TestSegCacheReplaceKeepsAccounting(t *testing.T) {
 		t.Fatalf("byte counter after replace = %d; want 3", c.ByteLen())
 	}
 }
+
+func TestSegCacheSweepExpiredFreesMemory(t *testing.T) {
+	c := newTestSegCache(1<<20, time.Minute)
+	c.Put("old", make([]byte, 1000))
+	c.PutTTL("short", make([]byte, 500), time.Second)
+	c.PutTTL("fresh", make([]byte, 200), time.Hour)
+	if n := c.sweepExpired(time.Now().Add(2 * time.Second)); n != 1 {
+		t.Fatalf("swept %d at +2s, want 1 (short)", n)
+	}
+	if n := c.sweepExpired(time.Now().Add(2 * time.Minute)); n != 1 {
+		t.Fatalf("swept %d at +2m, want 1 (old)", n)
+	}
+	if c.ByteLen() != 200 || c.Len() != 1 || !c.Has("fresh") {
+		t.Errorf("after sweep: %d bytes, %d entries", c.ByteLen(), c.Len())
+	}
+}

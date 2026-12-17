@@ -31,7 +31,14 @@ type segCache struct {
 	bytes    int
 	maxBytes int
 	ttl      time.Duration
+	// janitor starts the sweep of expired entries on the first Put: without
+	// it, segments past their TTL stayed in memory (up to maxBytes) until a
+	// later stream pushed them out, hours after the playback ended.
+	janitor sync.Once
 }
+
+// segSweepEvery: how often expired entries are dropped.
+const segSweepEvery = 30 * time.Second
 
 // Segments is the process-wide warm cache.
 var Segments = &segCache{
@@ -98,6 +105,13 @@ func (c *segCache) PutTTL(url string, body []byte, ttl time.Duration) {
 	if len(body) == 0 {
 		return
 	}
+	c.janitor.Do(func() {
+		go func() {
+			for range time.Tick(segSweepEvery) {
+				c.sweepExpired(time.Now())
+			}
+		}()
+	})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old, ok := c.items[url]; ok {
@@ -155,6 +169,20 @@ func (c *segCache) removeLocked(url string, e *segCacheEntry) {
 	c.bytes -= len(e.body)
 	c.lru.Remove(e.elem)
 	delete(c.items, url)
+}
+
+// sweepExpired drops every entry expired at now and returns how many.
+func (c *segCache) sweepExpired(now time.Time) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for url, e := range c.items {
+		if now.After(e.expiresAt) {
+			c.removeLocked(url, e)
+			n++
+		}
+	}
+	return n
 }
 
 func (c *segCache) evictLocked() {
