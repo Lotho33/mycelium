@@ -2,8 +2,10 @@ package pileus
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,9 +52,31 @@ func TestSearchFilters_NotDeclared(t *testing.T) {
 	}
 }
 
+// Plugin ids key both the pileus filters cache and the engine's read
+// coalescer (30s, process-wide, no purge hook), so every run of a test that
+// must observe a cold call needs its own id: with -count>1 the second run
+// would otherwise be served stale entries instead of calling the plugin.
+var filtersPluginSeq atomic.Int32
+
 // Served from the cache after the first call; warmed by the first catalog.
 func TestSearchFilters_CachedAndWarmed(t *testing.T) {
-	p := loadFiltersPlugin(t, "t.filters", "  search_filters: get_search_filters\n  filter_calls: filter_calls\n", filtersSrc)
+	p := loadFiltersPlugin(t, fmt.Sprintf("t.filters.%d", filtersPluginSeq.Add(1)),
+		"  search_filters: get_search_filters\n  filter_calls: filter_calls\n", filtersSrc)
+	// Zero the process-wide filters cache for this plugin and restore whatever
+	// was there, so an earlier run in the same process cannot leave a warm hit.
+	searchFiltersMu.Lock()
+	prev, hadPrev := searchFiltersCache[p.id]
+	delete(searchFiltersCache, p.id)
+	searchFiltersMu.Unlock()
+	t.Cleanup(func() {
+		searchFiltersMu.Lock()
+		if hadPrev {
+			searchFiltersCache[p.id] = prev
+		} else {
+			delete(searchFiltersCache, p.id)
+		}
+		searchFiltersMu.Unlock()
+	})
 	calls := func() string {
 		raw, err := engine.LuaPlugins.CallEntrypointJSON(p.id, "filter_calls", nil, "")
 		if err != nil {
