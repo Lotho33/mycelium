@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	gen "github.com/Lotho33/stipes-sdk/sdk/gen"
 	"mycelium/internal/core"
@@ -399,10 +400,10 @@ func sanitizeDeviceLabel(s string) string {
 		if r == '\n' || r == '\r' || r == '\t' || r < 0x20 || r == 0x7f {
 			continue
 		}
-		b.WriteRune(r)
-		if b.Len() >= 64 {
+		if b.Len()+utf8.RuneLen(r) > 64 {
 			break
 		}
+		b.WriteRune(r)
 	}
 	return b.String()
 }
@@ -755,6 +756,22 @@ func profileExists(profileID string) bool {
 		profileID,
 	).Scan(&one)
 	return err == nil
+}
+
+// DeviceExists reports whether deviceID names a device in pileus_devices.
+func DeviceExists(deviceID string) (bool, error) {
+	var one int
+	err := managers.DB.QueryRow(
+		`SELECT 1 FROM pileus_devices WHERE device_id=?`,
+		deviceID,
+	).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func updateProfile(profileID, name, avatarURL string) error {

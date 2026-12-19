@@ -3,6 +3,8 @@ package pileus
 import (
 	"testing"
 	"time"
+
+	"mycelium/internal/managers"
 )
 
 func TestPairingHappyPath(t *testing.T) {
@@ -114,5 +116,58 @@ func TestStaticPairingCodeTooShort(t *testing.T) {
 	pairingMu.Unlock()
 	if VerifyPairingCode("SHORT1234", "device-1") {
 		t.Fatalf("too-short static code accepted")
+	}
+}
+
+// TestPairingWrongAttemptsAreGlobalNotPerDevice documents the accounting
+// behind pairingMaxTries: wrong guesses count once for the single pending
+// code whatever device_id they arrive with, so 50 wrong guesses in total —
+// from any mix of device ids — burn it. This is deliberate, not a per-device
+// or per-origin budget gap:
+//
+//   - the code is not bound to any device until a correct guess consumes it,
+//     so there is no per-device quota to protect;
+//   - device_id is client-chosen, so a per-device counter could simply be
+//     bypassed by rotating ids;
+//   - the per-origin control is the pairingLimiter (per-IP bucket) in front
+//     of AuthorizeDevice (server.go), which bounds the guess rate;
+//   - burning the code gives the attacker nothing (no oracle, no access) and
+//     only forces the admin to regenerate; the cap instead stops a code under
+//     attack from being a standing target for the rest of its TTL.
+func TestPairingWrongAttemptsAreGlobalNotPerDevice(t *testing.T) {
+	t.Setenv("MYCELIUM_STATIC_PAIRING_CODE", "")
+	prevDB := managers.DB
+	managers.DB = nil // exercise the rotating code, not the invite path
+	t.Cleanup(func() { managers.DB = prevDB })
+
+	// Below the cap, wrong guesses from any device ids never interfere with
+	// the correct code: rotate three device ids through cap-1 wrong guesses.
+	code, _ := GeneratePairingCode()
+	ids := []string{"device-A", "device-B", "device-C"}
+	for i := 0; i < pairingMaxTries-1; i++ {
+		if VerifyPairingCode("WRONG!", ids[i%len(ids)]) {
+			t.Fatalf("garbage guess unexpectedly accepted from %s", ids[i%len(ids)])
+		}
+	}
+	if !VerifyPairingCode(code, "device-D") {
+		t.Fatalf("correct code rejected after %d wrong guesses from rotating device ids (cap is %d)", pairingMaxTries-1, pairingMaxTries)
+	}
+
+	// The cap is global to the code: half the wrong guesses from device-E and
+	// half from device-F are the same 50 as 50 from one device — it burns.
+	code, _ = GeneratePairingCode()
+	for i := 0; i < pairingMaxTries/2; i++ {
+		if VerifyPairingCode("WRONG!", "device-E") {
+			t.Fatal("garbage guess unexpectedly accepted from device-E")
+		}
+		if VerifyPairingCode("WRONG!", "device-F") {
+			t.Fatal("garbage guess unexpectedly accepted from device-F")
+		}
+	}
+	if VerifyPairingCode(code, "device-G") {
+		t.Fatalf("correct code still accepted after %d wrong guesses split across two device ids", pairingMaxTries)
+	}
+	if active, _, _, _ := PairingStatus(); active {
+		t.Fatal("status still active after lockout split across device ids")
 	}
 }

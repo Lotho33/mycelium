@@ -51,6 +51,9 @@ func renamePileusDevice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid JSON body"})
 		return
 	}
+	if !deviceExists(w, id) {
+		return
+	}
 	stored, err := pileus.RenameDeviceAdmin(id, body.Label)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
@@ -66,6 +69,9 @@ func revokePileusDevice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "device id required"})
 		return
 	}
+	if !deviceExists(w, id) {
+		return
+	}
 	if err := pileus.RevokeDevice(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
@@ -78,6 +84,9 @@ func unrevokePileusDevice(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "device id required"})
+		return
+	}
+	if !deviceExists(w, id) {
 		return
 	}
 	if err := pileus.UnrevokeDevice(id); err != nil {
@@ -95,9 +104,27 @@ func deletePileusDevice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "device id required"})
 		return
 	}
+	if !deviceExists(w, id) {
+		return
+	}
 	if err := pileus.DeleteDevice(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+// deviceExists replies 404 (and reports false) when id is not a paired
+// device, so the ops below never run on a device that doesn't exist.
+func deviceExists(w http.ResponseWriter, id string) bool {
+	exists, err := pileus.DeviceExists(id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		return false
+	}
+	if !exists {
+		writeJSON(w, http.StatusNotFound, map[string]any{"detail": "device not found"})
+		return false
+	}
+	return true
 }

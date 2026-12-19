@@ -1,6 +1,7 @@
 package pileus
 
 import (
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -30,5 +31,29 @@ func TestSanitizeDeviceLabel(t *testing.T) {
 	}
 	if !utf8.ValidString(got) {
 		t.Errorf("sanitizeDeviceLabel produced invalid UTF-8: %q", got)
+	}
+}
+
+// The cap must be strict: the result is never more than 64 bytes even when
+// multi-byte runes straddle the boundary (e.g. 63 ASCII chars + a 4-byte rune
+// would reach 67 if the length check ran only after WriteRune).
+func TestSanitizeDeviceLabelStrict64ByteCap(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{"ascii-then-4-byte-rune", strings.Repeat("a", 63) + "😀"},
+		{"ascii-then-2-byte-rune", strings.Repeat("a", 63) + "à"},
+		{"two-byte-runes-straddling", strings.Repeat("à", 31) + "a" + strings.Repeat("à", 31)},
+		{"four-byte-runes-straddling", strings.Repeat("😀", 15) + "a" + strings.Repeat("😀", 15)},
+	}
+	for _, c := range cases {
+		got := sanitizeDeviceLabel(c.in)
+		if len(got) > 64 {
+			t.Errorf("%s: sanitizeDeviceLabel produced %d bytes (> 64): %q", c.name, len(got), got)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("%s: sanitizeDeviceLabel produced invalid UTF-8: %q", c.name, got)
+		}
 	}
 }

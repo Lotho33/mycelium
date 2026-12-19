@@ -23,10 +23,15 @@ import (
 // service used to resolve the stream. mycelium keeps all the caching /
 // dedup / retry / content sniffing either way; only the wire hop moves.
 //
-// MYCELIUM_HTTP_PROFILE=standard (env only, no UI) forces the direct path
-// even with a browser service configured — for debugging.
+// MYCELIUM_HTTP_PROFILE=standard forces the direct path even with a browser
+// service configured — for debugging. The dashboard setting http_profile
+// ("standard") does the same. Either one is enough: the env var cannot turn
+// off a "standard" saved from the dashboard.
 func httpProfileStandard() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("MYCELIUM_HTTP_PROFILE")), "standard")
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("MYCELIUM_HTTP_PROFILE")), "standard") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(managers.Settings.GetString("http_profile", "")), "standard")
 }
 
 // relayEnabled reports whether upstream fetches go through the browser

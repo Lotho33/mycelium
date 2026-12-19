@@ -6,6 +6,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	gen "github.com/Lotho33/stipes-sdk/sdk/gen"
 	"google.golang.org/grpc/codes"
@@ -195,9 +196,7 @@ func (h *MediaHandler) SendRemoteCommand(ctx context.Context, req *gen.SendRemot
 	case *gen.RemoteCommand_SubtitleId:
 		cmd.Cmd = c
 	case *gen.RemoteCommand_Text:
-		if len(c.Text) > 256 {
-			c.Text = c.Text[:256]
-		}
+		c.Text = clip(c.Text, 256)
 		cmd.Cmd = c
 	default: // access_request included: only RequestRemoteAccess makes one
 		return &gen.SendRemoteCommandResponse{Reason: "empty"}, nil
@@ -206,6 +205,19 @@ func (h *MediaHandler) SendRemoteCommand(ctx context.Context, req *gen.SendRemot
 		return &gen.SendRemoteCommandResponse{Reason: reason}, nil
 	}
 	return &gen.SendRemoteCommandResponse{Delivered: true}, nil
+}
+
+// clip cuts s to at most n bytes without splitting a rune: proto3 will not
+// serialize a string that is not valid UTF-8, so a cut inside one would drop
+// the whole command.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // validRemotePlay: a play command names a plugin and a source, and its
@@ -220,9 +232,7 @@ func validRemotePlay(p *gen.RemotePlay) bool {
 			return false
 		}
 	}
-	if len(p.Plot) > 8192 {
-		p.Plot = p.Plot[:8192]
-	}
+	p.Plot = clip(p.Plot, 8192)
 	return p.StartAt >= 0
 }
 
