@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Lotho33/stipes-sdk/sdk/gen"
@@ -87,5 +88,31 @@ func TestWaitInterceptViaSendsRefererOnlyWhenSet(t *testing.T) {
 	}
 	if _, ok := got[1]["referer"]; ok {
 		t.Fatalf("empty referer must not be sent, body %v", got[1])
+	}
+}
+
+func TestHealthReportsNon2xxAsError(t *testing.T) {
+	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ready":true,"engine":"chromium"}`))
+	}))
+	defer ready.Close()
+	c := &BrowserServiceClient{baseURL: ready.URL, http: ready.Client()}
+	isReady, engine, err := c.Health(context.Background())
+	if err != nil {
+		t.Fatalf("200 ready: unexpected error: %v", err)
+	}
+	if !isReady || engine != "chromium" {
+		t.Fatalf("200 ready: got ready=%v engine=%q; want ready=true engine=chromium", isReady, engine)
+	}
+
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"ready":false}`))
+	}))
+	defer down.Close()
+	dc := &BrowserServiceClient{baseURL: down.URL, http: down.Client()}
+	if _, _, err := dc.Health(context.Background()); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("503: error = %v; want a non-nil error containing 503", err)
 	}
 }

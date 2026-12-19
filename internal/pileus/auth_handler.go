@@ -79,16 +79,24 @@ func (h *AuthHandler) AuthorizeDevice(ctx context.Context, req *gen.AuthorizeDev
 		return nil, status.Error(codes.Unauthenticated, "invalid or expired pairing code")
 	}
 
+	// One lookup, fail closed: a query error must not be read as "not revoked"
+	// (upsertDevice no longer clears revoked_at, so only an admin can re-enable).
+	exists, revoked, err := deviceRevoked(req.DeviceId)
+	if err != nil {
+		log.Printf("[pileus/auth] deviceRevoked %s: %v", req.DeviceId, err)
+		return nil, status.Error(codes.Internal, "db error")
+	}
+
 	// A pairing code never re-enables a revoked device: device ids are chosen
 	// by the client, so re-enabling is an explicit admin action (UnrevokeDevice).
-	if exists, revoked := deviceRevoked(req.DeviceId); exists && revoked {
+	if exists && revoked {
 		return nil, status.Error(codes.PermissionDenied, "device revoked; ask an admin to re-enable it from the dashboard")
 	}
 
 	// Re-pairing an existing id can't prove it's the same device: drop its PIN
 	// trusts and sessions, so a pairing code never inherits another device's
 	// access to protected profiles.
-	if exists, _ := deviceRevoked(req.DeviceId); exists {
+	if exists {
 		forgetDeviceAccess(req.DeviceId)
 		managers.PlaybackLeases.ReleaseDevice(req.DeviceId)
 		log.Printf("[pileus/auth] device %s ri-associato: fiducie PIN azzerate", req.DeviceId)
@@ -471,29 +479,34 @@ func (h *AuthHandler) deviceFromCtx(ctx context.Context) (string, error) {
 type ctxKeyDeviceID struct{}
 
 // deviceRevoked reports whether deviceID has a row in pileus_devices and
-// whether it is revoked.
-func deviceRevoked(deviceID string) (exists bool, revoked bool) {
+// whether it is revoked. A missing row is not an error (exists=false,
+// err=nil); any other query error is returned so callers can fail closed
+// instead of treating a possibly revoked device as unknown.
+func deviceRevoked(deviceID string) (exists bool, revoked bool, err error) {
 	var revokedAt sql.NullString
-	err := managers.DB.QueryRow(
+	err = managers.DB.QueryRow(
 		`SELECT revoked_at FROM pileus_devices WHERE device_id=?`,
 		deviceID,
 	).Scan(&revokedAt)
-	if err != nil {
-		return false, false
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
 	}
-	return true, revokedAt.Valid
+	if err != nil {
+		return false, false, err
+	}
+	return true, revokedAt.Valid, nil
 }
 
 // upsertDevice records a pairing and returns the device's new token
 // generation: tokens minted before it stop working.
 func upsertDevice(deviceID string) (string, error) {
 	gen := newID()
-	// Clears the revoke flag on conflict: AuthorizeDevice has already refused a
-	// revoked device before getting here.
+	// Never clears revoked_at on conflict: re-enabling a revoked device is an
+	// explicit admin action (UnrevokeDevice), never a re-pairing.
 	_, err := managers.DB.Exec(
 		`INSERT INTO pileus_devices(device_id, created_at, token_gen)
 		 VALUES(?, CURRENT_TIMESTAMP, ?)
-		 ON CONFLICT(device_id) DO UPDATE SET last_seen_at=CURRENT_TIMESTAMP, revoked_at=NULL, token_gen=excluded.token_gen`,
+		 ON CONFLICT(device_id) DO UPDATE SET last_seen_at=CURRENT_TIMESTAMP, token_gen=excluded.token_gen`,
 		deviceID, gen,
 	)
 	forgetDeviceActive(deviceID)

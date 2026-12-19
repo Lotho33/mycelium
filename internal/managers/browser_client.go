@@ -28,6 +28,20 @@ type BrowserAPIError struct {
 	Domain string
 }
 
+// newBrowserAPIError builds the error for a non-2xx answer: the service's
+// JSON {error, kind, domain} when it sent one, else the raw body.
+func newBrowserAPIError(status int, body []byte) *BrowserAPIError {
+	ae := &BrowserAPIError{Status: status, Msg: strings.TrimSpace(string(body))}
+	var j struct{ Error, Kind, Domain string }
+	if json.Unmarshal(body, &j) == nil {
+		ae.Kind, ae.Domain = j.Kind, j.Domain
+		if j.Error != "" {
+			ae.Msg = j.Error
+		}
+	}
+	return ae
+}
+
 func (e *BrowserAPIError) Error() string {
 	if e.Kind != "" {
 		return fmt.Sprintf("browser service: %s: %s", e.Kind, e.Msg)
@@ -169,15 +183,7 @@ func (c *BrowserServiceClient) post(ctx context.Context, path string, body, out 
 	// Generous cap: a trusted local sidecar, but never an unbounded read.
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if resp.StatusCode != http.StatusOK {
-		ae := &BrowserAPIError{Status: resp.StatusCode, Msg: strings.TrimSpace(string(respBody))}
-		var j struct{ Error, Kind, Domain string }
-		if json.Unmarshal(respBody, &j) == nil {
-			ae.Kind, ae.Domain = j.Kind, j.Domain
-			if j.Error != "" {
-				ae.Msg = j.Error
-			}
-		}
-		return fmt.Errorf("browser service %s: %w", path, ae)
+		return fmt.Errorf("browser service %s: %w", path, newBrowserAPIError(resp.StatusCode, respBody))
 	}
 	if out == nil {
 		return nil
@@ -248,11 +254,16 @@ func (c *BrowserServiceClient) Health(ctx context.Context) (ready bool, engine s
 		return false, "", err
 	}
 	defer resp.Body.Close()
+	// Generous cap: a trusted local sidecar, but never an unbounded read.
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return false, "", newBrowserAPIError(resp.StatusCode, respBody)
+	}
 	var out struct {
 		Ready  bool   `json:"ready"`
 		Engine string `json:"engine"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(respBody, &out); err != nil {
 		return false, "", err
 	}
 	return out.Ready, out.Engine, nil

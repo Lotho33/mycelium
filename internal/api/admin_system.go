@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -41,6 +42,10 @@ func saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := managers.Settings.Save(payload); err != nil {
+		if errors.Is(err, managers.ErrDisallowedSetting) {
+			http.Error(w, "Chiave di configurazione non consentita", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "Errore salvataggio", http.StatusInternalServerError)
 		return
 	}

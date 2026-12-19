@@ -2,6 +2,7 @@ package managers
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 )
@@ -49,6 +50,20 @@ func TestSave_RejectsMasterAdminHash(t *testing.T) {
 	}
 	if Settings.MasterAdminHash() != "" {
 		t.Fatal("master_admin_hash must not have been written")
+	}
+}
+
+// A disallowed key must be reported through the exported sentinel, so
+// callers (the settings API) can answer 400 instead of 500.
+func TestSave_DisallowedKeyReturnsErrDisallowedSetting(t *testing.T) {
+	withTempSettings(t)
+
+	err := Settings.Save(map[string]any{"evil_key": "1"})
+	if !errors.Is(err, ErrDisallowedSetting) {
+		t.Fatalf("Save must wrap ErrDisallowedSetting, got %v", err)
+	}
+	if Settings.GetString("evil_key", "") != "" {
+		t.Fatal("the disallowed key must not have been written")
 	}
 }
 

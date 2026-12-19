@@ -2,6 +2,7 @@ package managers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -156,10 +157,14 @@ func isAllowedKey(key string) bool {
 	return false
 }
 
+// ErrDisallowedSetting wraps every rejection by Save's allowlist, so callers
+// can tell invalid input apart from I/O failures (errors.Is).
+var ErrDisallowedSetting = errors.New("chiave di configurazione non consentita")
+
 func (s *SettingsManager) Save(newData map[string]any) error {
 	for k := range newData {
 		if !isAllowedKey(k) {
-			return fmt.Errorf("chiave di configurazione non consentita: %q", k)
+			return fmt.Errorf("%w: %q", ErrDisallowedSetting, k)
 		}
 	}
 	return s.SaveInternal(newData)

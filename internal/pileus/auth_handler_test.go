@@ -64,7 +64,10 @@ func TestAuthorizeDeviceNewDeviceSucceeds(t *testing.T) {
 		t.Fatalf("AuthorizeDevice: empty JWT in response")
 	}
 
-	exists, revoked := deviceRevoked("device-new")
+	exists, revoked, err := deviceRevoked("device-new")
+	if err != nil {
+		t.Fatalf("deviceRevoked: %v", err)
+	}
 	if !exists {
 		t.Fatalf("device row not inserted")
 	}
@@ -91,8 +94,8 @@ func TestAuthorizeDeviceRevokedDeviceRejected(t *testing.T) {
 	if err := RevokeDevice("device-revoked"); err != nil {
 		t.Fatalf("RevokeDevice: %v", err)
 	}
-	if exists, revoked := deviceRevoked("device-revoked"); !exists || !revoked {
-		t.Fatalf("device not revoked after RevokeDevice: exists=%v revoked=%v", exists, revoked)
+	if exists, revoked, err := deviceRevoked("device-revoked"); err != nil || !exists || !revoked {
+		t.Fatalf("device not revoked after RevokeDevice: exists=%v revoked=%v err=%v", exists, revoked, err)
 	}
 
 	// A malicious/compromised client races a fresh pairing code against this
@@ -110,8 +113,8 @@ func TestAuthorizeDeviceRevokedDeviceRejected(t *testing.T) {
 	}
 
 	// The revoke must still hold in the DB — not undone by the rejected attempt.
-	if exists, revoked := deviceRevoked("device-revoked"); !exists || !revoked {
-		t.Fatalf("device revocation was undone by rejected AuthorizeDevice: exists=%v revoked=%v", exists, revoked)
+	if exists, revoked, err := deviceRevoked("device-revoked"); err != nil || !exists || !revoked {
+		t.Fatalf("device revocation was undone by rejected AuthorizeDevice: exists=%v revoked=%v err=%v", exists, revoked, err)
 	}
 }
 
@@ -139,8 +142,8 @@ func TestAuthorizeDeviceActiveDeviceReauthorized(t *testing.T) {
 	if resp.DeviceJwt == "" {
 		t.Fatalf("AuthorizeDevice: empty JWT in response")
 	}
-	if exists, revoked := deviceRevoked("device-active"); !exists || revoked {
-		t.Fatalf("active device unexpectedly revoked: exists=%v revoked=%v", exists, revoked)
+	if exists, revoked, err := deviceRevoked("device-active"); err != nil || !exists || revoked {
+		t.Fatalf("active device unexpectedly revoked: exists=%v revoked=%v err=%v", exists, revoked, err)
 	}
 }
 

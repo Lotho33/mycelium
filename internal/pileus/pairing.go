@@ -122,14 +122,27 @@ const InviteCodeLen = 10
 func NewInviteCode() string { return randomCode(InviteCodeLen) }
 
 func randomCode(n int) string {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		// Only fails with a broken OS entropy source.
-		panic("pileus: crypto/rand unavailable: " + err.Error())
-	}
-	out := make([]byte, n)
-	for i, v := range b {
-		out[i] = codeAlphabet[int(v)%len(codeAlphabet)]
+	// Rejection sampling: v%len(codeAlphabet) is biased when 256 isn't a
+	// multiple of len(codeAlphabet) (256%31=8 here, so the first 8 characters
+	// come out ~12.5% more often). Bytes in the tail [limit, 256) are
+	// discarded instead of wrapped; crypto/rand is read in blocks because a
+	// block can still fall short of n accepted bytes.
+	limit := 256 - 256%len(codeAlphabet)
+	block := make([]byte, 32)
+	out := make([]byte, 0, n)
+	for len(out) < n {
+		if _, err := rand.Read(block); err != nil {
+			// Only fails with a broken OS entropy source.
+			panic("pileus: crypto/rand unavailable: " + err.Error())
+		}
+		for _, v := range block {
+			if int(v) < limit {
+				out = append(out, codeAlphabet[int(v)%len(codeAlphabet)])
+				if len(out) == n {
+					break
+				}
+			}
+		}
 	}
 	return string(out)
 }

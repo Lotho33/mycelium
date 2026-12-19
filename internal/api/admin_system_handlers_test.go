@@ -166,16 +166,13 @@ func TestSaveSettings_RejectsDisallowedKey(t *testing.T) {
 	t.Cleanup(func() { core.SetEgressPreferIPv6(origIPv6) })
 
 	// The allowlist rejects the whole payload: not even the allowed keys
-	// (egress_ipv6) may be stored or applied. saveSettings answers a
-	// disallowed key with 500 "Errore salvataggio": that is a suspected bug
-	// (invalid input should be a 400, like the malformed-body case above),
-	// so the test deliberately does not pin that status code — it only
-	// asserts that the payload was rejected.
+	// (egress_ipv6) may be stored or applied. A disallowed key is invalid
+	// input, so saveSettings answers 400, like the malformed-body case above.
 	rec := httptest.NewRecorder()
 	saveSettings(rec, httptest.NewRequest(http.MethodPost, "/admin/settings/save",
 		strings.NewReader(`{"evil_key":"1","egress_ipv6":"1"}`)))
-	if rec.Code < http.StatusBadRequest {
-		t.Fatalf("status %d; want the payload rejected with 4xx/5xx", rec.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d; want 400 for a disallowed key", rec.Code)
 	}
 	if managers.Settings.GetString("egress_ipv6", "") != "" {
 		t.Error("disallowed payload stored egress_ipv6 anyway")
@@ -847,16 +844,12 @@ func TestBrowserServiceHealth_UnreachableService(t *testing.T) {
 	}
 }
 
-// Known bug: Health() ignores HTTP status codes — a 500 whose body is valid
-// JSON decodes with err=nil, so a failing browser service is reported as
-// configured/ready=false with no "error" field, indistinguishable from a
-// healthy-but-not-ready one. This test asserts the DESIRED behaviour (the 500
-// must surface as an error) and stays skipped until the bug is fixed; only
-// transport errors currently produce out["error"] (see
-// TestBrowserServiceHealth_UnreachableService).
+// A non-2xx from the browser service must surface as an error field, even
+// when the body is valid JSON: a 500 that decodes cleanly would otherwise be
+// indistinguishable from a healthy-but-not-ready service (no "error" field,
+// ready=false). See also TestBrowserServiceHealth_UnreachableService, where a
+// transport error produces out["error"].
 func TestBrowserServiceHealth_ErrorStatusIsReportedAsError(t *testing.T) {
-	t.Skip("bug noto: Health() ignora il codice di stato HTTP — un 500 del servizio browser non produce il campo error")
-
 	prev := managers.BrowserClient()
 	t.Cleanup(func() { managers.SetBrowserClient(prev) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
