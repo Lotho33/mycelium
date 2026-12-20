@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -39,7 +40,11 @@ type LuaPool struct {
 	script         string            // absolute path to the .lua file
 	sharedDirs     []string          // directories whose .lua files are preloaded as shared modules
 	setupFn        func(*lua.LState) // called on every new LState (registers SDK modules)
-	mu             sync.RWMutex
+	// closed is set by Close: a closed pool is terminal and rebuilds nothing
+	// (Reload/DiscardAndReplace run outside any lock and can land here after
+	// an UnloadPlugin). Guarded by mu, like the rest of the pool's lifecycle.
+	closed bool
+	mu     sync.RWMutex
 }
 
 // NewLuaPool creates a pool of size states, each running script. sharedDirs
@@ -169,6 +174,9 @@ func (p *LuaPool) Acquire(ctx context.Context) (*lua.LState, func(), error) {
 // (not closed: its goroutine still runs on it) and, if it belonged to the
 // current generation, a fresh state takes its place, keeping the pool size.
 func (p *LuaPool) DiscardAndReplace(old *lua.LState) {
+	if p.isClosed() {
+		return
+	}
 	p.genMu.Lock()
 	g, ok := p.gens[old]
 	delete(p.gens, old)
@@ -206,6 +214,12 @@ var (
 	replaceRetryDelay = 5 * time.Second
 )
 
+func (p *LuaPool) isClosed() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.closed
+}
+
 func (p *LuaPool) isCurrentGen(g uint64) bool {
 	p.genMu.Lock()
 	defer p.genMu.Unlock()
@@ -220,6 +234,9 @@ func (p *LuaPool) isCurrentGen(g uint64) bool {
 func (p *LuaPool) Reload() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.closed {
+		return errors.New("lua pool reload: pool chiuso")
+	}
 
 	fresh := make([]*lua.LState, 0, p.size)
 	for i := 0; i < p.size; i++ {
@@ -253,10 +270,12 @@ func (p *LuaPool) Reload() error {
 	return nil
 }
 
-// Close shuts down every pooled LState. After Close the pool must not be used.
+// Close shuts down every pooled LState. After Close the pool must not be used:
+// it stays closed for good, Reload and DiscardAndReplace refusing to work on it.
 func (p *LuaPool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.closed = true
 	p.genMu.Lock()
 	defer p.genMu.Unlock()
 	p.gen++ // borrowed states are closed when released

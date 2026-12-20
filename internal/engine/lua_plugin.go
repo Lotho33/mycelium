@@ -671,7 +671,8 @@ func (m *LuaPluginManager) loadPlugin(dir string) error {
 		logBuf.Close()
 		return fmt.Errorf("plugin id %q già in uso da un'altra directory (%s)", mf.ID, old.Dir)
 	}
-	if old, ok := m.plugins[mf.ID]; ok {
+	old, replaced := m.plugins[mf.ID]
+	if replaced {
 		close(old.stopHR)
 		close(old.cronStop)
 		old.Pool.Close()
@@ -679,6 +680,13 @@ func (m *LuaPluginManager) loadPlugin(dir string) error {
 	}
 	m.plugins[mf.ID] = p
 	m.mu.Unlock()
+	if replaced {
+		// The replacement may index differently: drop what the old code built
+		// so it is not served to the new one (as the pool-only hot reload does).
+		// Rate limiters stay: the new code may have just set them at load,
+		// and set() reconfigures an existing bucket keeping a 429 pause.
+		pluginIndexes.dropPlugin(mf.ID)
+	}
 
 	// Before anything reads the catalog cache: pages a previous version built
 	// must not be served (fresh or stale) by this one.

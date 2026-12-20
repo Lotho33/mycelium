@@ -223,7 +223,8 @@ func buildIndexModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 	}))
 
 	// b:publish(name) → records, err — replaces the index name for every
-	// state of the plugin. The builder can't be used afterwards.
+	// state of the plugin. On success the builder can't be used afterwards;
+	// on failure it stays intact and can be republished.
 	methods.RawSetString("publish", L.NewFunction(func(L *lua.LState) int {
 		b := checkIndexBuilder(L)
 		name := L.CheckString(2)
@@ -232,14 +233,14 @@ func buildIndexModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 			L.Push(lua.LString("index builder already published"))
 			return 2
 		}
-		b.done = true
 		ix := &luaIndex{vals: b.vals, keys: b.keys, bytes: b.bytes, builtAt: time.Now()}
-		b.vals, b.keys, b.dedupe = nil, nil, nil
 		if err := pluginIndexes.put(plugin, name, ix); err != nil {
 			L.Push(lua.LNil)
 			L.Push(lua.LString(err.Error()))
 			return 2
 		}
+		b.done = true
+		b.vals, b.keys, b.dedupe = nil, nil, nil
 		L.Push(lua.LNumber(len(ix.vals)))
 		L.Push(lua.LNil)
 		return 2

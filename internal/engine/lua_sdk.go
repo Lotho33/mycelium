@@ -659,6 +659,11 @@ func buildCryptoModule(L *lua.LState) *lua.LTable {
 			L.Push(lua.LString("iv hex decode: " + err.Error()))
 			return 2
 		}
+		if len(iv) != aes.BlockSize {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(fmt.Sprintf("iv length %d, want %d", len(iv), aes.BlockSize)))
+			return 2
+		}
 		block, err := aes.NewCipher(key)
 		if err != nil {
 			L.Push(lua.LNil)
