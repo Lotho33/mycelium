@@ -286,7 +286,10 @@ func dbCopies(plugins, profiles []string, devices bool) []managers.TableCopy {
 	if devices {
 		const devs = `(SELECT device_id FROM bk.pileus_devices)`
 		out = append(out,
-			managers.TableCopy{Table: "pileus_devices"},
+			// A device revoked on this server stays revoked: INSERT OR REPLACE
+			// would overwrite the local revoked_at/token_gen with the backup's
+			// older (still active) ones, resurrecting the device.
+			managers.TableCopy{Table: "pileus_devices", Where: "device_id NOT IN (SELECT device_id FROM main.pileus_devices WHERE revoked_at IS NOT NULL)"},
 			// History and lists of clients that use no profile.
 			managers.TableCopy{Table: "watch_history", Where: "client_id IN " + devs},
 			managers.TableCopy{Table: "my_list", Where: "owner_id IN " + devs},

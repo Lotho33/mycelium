@@ -361,13 +361,29 @@ func describe(sum *Summary) error {
 	if err == nil {
 		defer db.Close()
 	}
-	count := func(q string, args ...any) int {
+	// A database that can't be read would make the backup look like it holds
+	// nothing: report the first failure instead of counting zero everywhere.
+	dbWarned := false
+	warnDB := func(err error) {
+		// A table or column a newer version added is simply missing from an
+		// older backup (ImportTables skips it too): not an unreadable database.
+		if err != nil && (strings.Contains(err.Error(), "no such table") || strings.Contains(err.Error(), "no such column")) {
+			return
+		}
+		if err != nil && !dbWarned {
+			dbWarned = true
+			sum.Warnings = append(sum.Warnings, fmt.Sprintf("il database del backup non è leggibile (%v): profili, dispositivi e segreti non sono stati elencati", err))
+		}
+	}
+	count := func(q string, args ...any) (int, error) {
 		if db == nil {
-			return 0
+			return 0, nil
 		}
 		var n int
-		_ = db.QueryRow(q, args...).Scan(&n)
-		return n
+		if err := db.QueryRow(q, args...).Scan(&n); err != nil {
+			return 0, err
+		}
+		return n, nil
 	}
 
 	// Settings, one item per key.
@@ -432,7 +448,8 @@ func describe(sum *Summary) error {
 			return nil
 		})
 		it.Settings = len(byItem[SecPlugins][p.ID])
-		it.Secrets = count(`SELECT COUNT(*) FROM plugin_secrets WHERE plugin_id=?`, p.ID)
+		it.Secrets, err = count(`SELECT COUNT(*) FROM plugin_secrets WHERE plugin_id=?`, p.ID)
+		warnDB(err)
 		if !p.Shared {
 			if err := engine.CheckMinCore(p.Manifest); err != nil {
 				it.Warning = err.Error()
@@ -445,7 +462,9 @@ func describe(sum *Summary) error {
 	profiles := Section{Key: SecProfiles}
 	if db != nil {
 		rows, err := db.Query(`SELECT profile_id, name FROM pileus_profiles ORDER BY created_at, name`)
-		if err == nil {
+		if err != nil {
+			warnDB(err)
+		} else {
 			for rows.Next() {
 				var it Item
 				if rows.Scan(&it.ID, &it.Label) != nil {
@@ -464,10 +483,16 @@ func describe(sum *Summary) error {
 					it.Status = StatusReplace
 				}
 			}
-			it.History = count(`SELECT COUNT(*) FROM watch_history WHERE client_id=?`, it.ID)
-			it.List = count(`SELECT COUNT(*) FROM my_list WHERE owner_id=?`, it.ID)
-			it.Secrets = count(`SELECT COUNT(*) FROM plugin_secrets WHERE profile_id=?`, it.ID)
-			it.PIN = count(`SELECT COUNT(*) FROM pileus_profiles WHERE profile_id=? AND access_pin_hash IS NOT NULL AND access_pin_hash != ''`, it.ID) > 0
+			it.History, err = count(`SELECT COUNT(*) FROM watch_history WHERE client_id=?`, it.ID)
+			warnDB(err)
+			it.List, err = count(`SELECT COUNT(*) FROM my_list WHERE owner_id=?`, it.ID)
+			warnDB(err)
+			it.Secrets, err = count(`SELECT COUNT(*) FROM plugin_secrets WHERE profile_id=?`, it.ID)
+			warnDB(err)
+			var pin int
+			pin, err = count(`SELECT COUNT(*) FROM pileus_profiles WHERE profile_id=? AND access_pin_hash IS NOT NULL AND access_pin_hash != ''`, it.ID)
+			// access_pin_hash is a later migration: an older backup simply has no PINs.
+			it.PIN = err == nil && pin > 0
 			if _, err := os.Stat(filepath.Join(stagedFiles(), "avatars", it.ID+".jpg")); err == nil {
 				it.Avatar = true
 			}
@@ -476,10 +501,11 @@ func describe(sum *Summary) error {
 
 	// Devices: all or nothing.
 	devices := Section{Key: SecDevices}
-	n := count(`SELECT COUNT(*) FROM pileus_devices WHERE revoked_at IS NULL`)
+	n, err := count(`SELECT COUNT(*) FROM pileus_devices WHERE revoked_at IS NULL`)
 	if n == 0 {
-		n = count(`SELECT COUNT(*) FROM pileus_devices`) // backup older than revocation
+		n, err = count(`SELECT COUNT(*) FROM pileus_devices`) // backup older than revocation
 	}
+	warnDB(err)
 	if n > 0 {
 		devices.Items = append(devices.Items, Item{ID: itemAll, Label: itemAll, Status: StatusNew, Count: n})
 	}
