@@ -209,12 +209,17 @@ func DetectExternal() (External, bool) {
 }
 
 // resolveExternalName fills the MagicDNS name of ip (best effort; the next
-// detection picks it up).
+// detection picks it up). An empty name is not cached: a resolver that was
+// not answering yet would otherwise stick at "" for the life of the
+// process, so the next detection asks again.
 func resolveExternalName(lookup func(string) string, ip string) {
 	name := lookup(ip)
 	ext.Lock()
 	defer ext.Unlock()
 	ext.ptrBusy = false
+	if name == "" {
+		return
+	}
 	ext.ptrIP, ext.ptrName = ip, name
 	ext.at = time.Time{} // next call re-reads with the name
 }

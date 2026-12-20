@@ -77,11 +77,17 @@ func (m *Manager) IsTailnetHost(host string) bool {
 
 // Start brings the node up in the background (replacing any running node).
 // It returns at once: a slow or unreachable control server must never delay
-// the caller.
+// the caller. A node that hasn't finished closing is not replaced: the start
+// is skipped (and logged) rather than opening a second tsnet.Server on the
+// same state dir.
 func (m *Manager) Start(o Options) {
 	m.Stop()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closing() {
+		log.Printf("[remote] il nodo precedente non ha finito di chiudere: avvio non riuscito, riprova")
+		return
+	}
 	m.cfg.Hostname, m.cfg.ControlURL = o.Hostname, o.ControlURL
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
@@ -90,32 +96,51 @@ func (m *Manager) Start(o Options) {
 	go m.run(ctx, m.cfg, m.done)
 }
 
+// stopTimeout is how long Stop waits for the node to finish closing before
+// logging and moving on (a var for tests).
+var stopTimeout = 15 * time.Second
+
 // Stop shuts the node down (keeping its state on disk) and waits for it,
-// bounded.
+// bounded. If the bound expires while the node is still closing, it stays
+// tracked (m.done) and the status is left alone: the node is reported as
+// gone only when its run actually exits.
 func (m *Manager) Stop() {
 	m.mu.Lock()
 	cancel, done := m.cancel, m.done
-	m.cancel, m.done = nil, nil
+	m.cancel = nil
 	m.mu.Unlock()
-	if cancel == nil {
+	if cancel != nil {
+		cancel()
+	}
+	if done == nil {
 		return
 	}
-	cancel()
 	select {
 	case <-done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(stopTimeout):
 		log.Printf("[remote] arresto del nodo oltre 15s, si prosegue")
 	}
-	m.mu.Lock()
-	if m.cancel == nil {
-		m.status = Status{State: StateDisabled, Hostname: m.cfg.Hostname, ControlURL: m.cfg.ControlURL}
+}
+
+// closing reports whether a node is still finishing its shutdown (Stop gave
+// up waiting for it); the caller holds m.mu.
+func (m *Manager) closing() bool {
+	if m.done == nil {
+		return false
 	}
-	m.mu.Unlock()
+	select {
+	case <-m.done:
+		return false
+	default:
+		return true
+	}
 }
 
 // Logout logs the node out of the tailnet (best effort: the control server
 // may be unreachable), stops it and wipes its state, so the next start asks
-// for a new login and creates a new machine.
+// for a new login and creates a new machine. A node that hasn't finished
+// closing is left alone (its state may still be written to): the logout
+// reports an error instead of wiping the dir under it.
 func (m *Manager) Logout(ctx context.Context) error {
 	m.mu.Lock()
 	lc := m.lc
@@ -127,6 +152,12 @@ func (m *Manager) Logout(ctx context.Context) error {
 		cancel()
 	}
 	m.Stop()
+	m.mu.Lock()
+	stillClosing := m.closing()
+	m.mu.Unlock()
+	if stillClosing {
+		return errors.New("il nodo sta ancora chiudendo: lo stato non è stato cancellato, riprova")
+	}
 	if err := wipeDir(m.cfg.Dir); err != nil {
 		return err
 	}
@@ -165,7 +196,16 @@ var noLogUpload sync.Once
 // run owns one tsnet.Server from Start to Close (Close must never run
 // concurrently with Start, so both happen here).
 func (m *Manager) run(ctx context.Context, cfg Config, done chan struct{}) {
-	defer close(done)
+	defer func() {
+		m.mu.Lock()
+		// Stopped (Stop may have given up waiting already): the node is
+		// gone now, report it so — unless a newer node replaced this run.
+		if m.done == done && ctx.Err() != nil {
+			m.status = Status{State: StateDisabled, Hostname: m.cfg.Hostname, ControlURL: m.cfg.ControlURL}
+		}
+		m.mu.Unlock()
+		close(done)
+	}()
 	noLogUpload.Do(envknob.SetNoLogsNoSupport)
 	if !m.waitHostTailscale(ctx) {
 		return
@@ -183,7 +223,11 @@ func (m *Manager) run(ctx context.Context, cfg Config, done chan struct{}) {
 		Logf:       func(string, ...any) {},
 		UserLogf:   userLogf,
 	}
-	defer srv.Close()
+	defer func() {
+		if err := srv.Close(); err != nil {
+			log.Printf("[remote] chiusura del nodo: %v", err)
+		}
+	}()
 
 	if err := srv.Start(); err != nil {
 		m.fail(ctx, err)
@@ -366,25 +410,34 @@ func (m *Manager) watch(ctx context.Context, lc *local.Client) {
 	notify := make(chan *ipn.Notify, 8)
 	go func() {
 		defer close(notify)
+		// A watch that ends while ctx is alive (the daemon closes the
+		// stream, a decode error) must not be re-subscribed at once: wait
+		// between attempts, the wait growing while subscriptions keep
+		// ending young and resetting once one holds for a while.
+		backoff := 2 * time.Second
 		for ctx.Err() == nil {
 			w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
-			if err != nil {
-				if !sleepCtx(ctx, 2*time.Second) {
-					return
+			if err == nil {
+				started := time.Now()
+				for {
+					n, err := w.Next()
+					if err != nil {
+						break
+					}
+					select {
+					case notify <- &n:
+					case <-ctx.Done():
+					}
 				}
-				continue
+				w.Close()
+				if time.Since(started) >= time.Minute {
+					backoff = 2 * time.Second
+				}
 			}
-			for {
-				n, err := w.Next()
-				if err != nil {
-					break
-				}
-				select {
-				case notify <- &n:
-				case <-ctx.Done():
-				}
+			if !sleepCtx(ctx, backoff) {
+				return
 			}
-			w.Close()
+			backoff = min(backoff*2, 30*time.Second)
 		}
 	}()
 	tick := time.NewTicker(time.Minute)
