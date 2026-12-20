@@ -140,17 +140,21 @@ func SetEgressEnabled(name string, enabled bool) error {
 	egressMu.Lock()
 	list := loadEgressLocked()
 	var found *EgressProfile
+	var serr error
 	for i := range list {
 		if list[i].Name == name {
 			list[i].Enabled = enabled
 			found = &list[i]
-			saveEgressLocked(list)
+			serr = saveEgressLocked(list)
 			break
 		}
 	}
 	egressMu.Unlock()
 	if found == nil {
 		return fmt.Errorf("egress %q non trovato", name)
+	}
+	if serr != nil {
+		return fmt.Errorf("salvataggio fallito: %w", serr)
 	}
 	if found.Kind == "wireproxy" {
 		if err := ApplyWireproxyEgress(*found); err != nil {
@@ -178,8 +182,11 @@ func DeleteEgressProfile(name string) error {
 		}
 		kept = append(kept, p)
 	}
-	saveEgressLocked(kept)
+	serr := saveEgressLocked(kept)
 	egressMu.Unlock()
+	if serr != nil {
+		return fmt.Errorf("salvataggio fallito: %w", serr)
+	}
 	if wasWireproxy {
 		return DeleteWireproxyEgress(name)
 	}
@@ -225,8 +232,11 @@ func UpsertWireproxyEgress(name, rawConf string) error {
 	if !replaced {
 		list = append(list, p)
 	}
-	saveEgressLocked(list)
+	serr := saveEgressLocked(list)
 	egressMu.Unlock()
+	if serr != nil {
+		return fmt.Errorf("salvataggio fallito: %w", serr)
+	}
 
 	if err := ApplyWireproxyEgress(p); err != nil {
 		return fmt.Errorf("config salvata ma il processo wireproxy non è partito: %w", err)

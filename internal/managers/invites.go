@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -112,6 +113,15 @@ func (m *DBManager) RevokeInvite(code string) (Invite, bool, error) {
 	return i, true, err
 }
 
+// inviteMu serialises UseInvite: it reads the devices column of the invite and
+// writes the whole column back, so two devices pairing the same invite at the
+// same instant would each write their own list and the loser's pairing would
+// be dropped silently — the UPDATE still affects one row, so both callers are
+// told it worked, and the missing devices escape a ?devices=1 revoke and the
+// InviteMaxDevices count. Pairings are rare and the scan is small, so one
+// mutex for every invite is enough.
+var inviteMu sync.Mutex
+
 // UseInvite pairs deviceID with the invite whose code is candidate, when one
 // is active: true when it did (the device is recorded on the invite). The
 // comparison is constant-time per invite.
@@ -121,6 +131,8 @@ func (m *DBManager) UseInvite(candidate, deviceID string) bool {
 		return false
 	}
 	now := time.Now()
+	inviteMu.Lock()
+	defer inviteMu.Unlock()
 	rows, err := m.db.Query(`SELECT code, label, share_url, share_id, created_at, expires_at, revoked_at, devices
 		FROM pileus_invites WHERE revoked_at = 0 AND expires_at > ?`, now.Unix())
 	if err != nil {
