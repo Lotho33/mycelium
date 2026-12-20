@@ -207,10 +207,11 @@ func itemsWhere(where string, args ...any) []*item {
 	return out
 }
 
-func itemCount(blobID string) int {
+// An error must not read as 0: callers decide on deleting the blob's files.
+func itemCount(blobID string) (int, error) {
 	var n int
-	_ = managers.DB.QueryRow(`SELECT COUNT(*) FROM dl_items WHERE blob_id=?`, blobID).Scan(&n)
-	return n
+	err := managers.DB.QueryRow(`SELECT COUNT(*) FROM dl_items WHERE blob_id=?`, blobID).Scan(&n)
+	return n, err
 }
 
 // ─── public view ─────────────────────────────────────────────────────────────
@@ -242,6 +243,7 @@ func splitList(s string) []string {
 }
 
 func (m *Manager) info(it *item, b *blob) *Info {
+	n, _ := itemCount(b.ID) // display only: a failed count reads as "not shared"
 	in := &Info{
 		ID: it.ID, PluginID: b.PluginID, StreamID: b.StreamID, MediaID: it.MediaID, ParentID: it.ParentID,
 		Title: it.Title, SeriesTitle: it.SeriesTitle, Poster: it.Poster, Season: it.Season, Episode: it.Episode,
@@ -251,7 +253,7 @@ func (m *Manager) info(it *item, b *blob) *Info {
 		SubLangs: splitList(b.SubLangs), CreatedAt: it.CreatedAt, ScheduledFor: b.ScheduledFor,
 		CompletedAt: b.CompletedAt, DurationSec: b.DurationSec,
 		UpgradePending: b.Status == StatusCompleted && b.Upgrade && b.UpgradeNext > 0,
-		Shared:         itemCount(b.ID) > 1,
+		Shared:         n > 1,
 		Fetched:        it.FetchedAt > 0,
 		Owner:          it.Owner,
 	}

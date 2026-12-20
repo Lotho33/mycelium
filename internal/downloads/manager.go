@@ -354,7 +354,26 @@ func (m *Manager) do(req *http.Request, a *sourceAccess) (*http.Response, error)
 			req.Header.Set(k, v)
 		}
 	}
-	return m.direct.Do(req)
+	// Redirects must not carry the headers off the source's host either:
+	// net/http copies every non-sensitive header onto a new host (and all of
+	// them within the same domain), so each hop re-applies the same host
+	// rule, keeping the 10-redirect cap the default provides. The client is
+	// copied per call to keep its transport.
+	c := *m.direct
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		for k, v := range a.headers {
+			if req.URL.Host == a.host {
+				req.Header.Set(k, v)
+			} else {
+				req.Header.Del(k)
+			}
+		}
+		return nil
+	}
+	return c.Do(req)
 }
 
 // fetchText GETs a playlist (loopback /proxy or, for direct plugins, upstream).
@@ -796,7 +815,11 @@ func (m *Manager) Cancel(owner, id string) error {
 	case StatusCompleted, StatusFailed, StatusCanceled:
 		return nil
 	}
-	if itemCount(b.ID) > 1 {
+	n, err := itemCount(b.ID)
+	if err != nil {
+		return err
+	}
+	if n > 1 {
 		_, err = managers.DB.Exec(`DELETE FROM dl_items WHERE download_id=?`, id)
 		return err
 	}
@@ -816,7 +839,11 @@ func (m *Manager) Delete(owner, id string) error {
 	if _, err := managers.DB.Exec(`DELETE FROM dl_items WHERE download_id=?`, id); err != nil {
 		return err
 	}
-	if itemCount(it.BlobID) == 0 {
+	n, err := itemCount(it.BlobID)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		if b, err := loadBlob(it.BlobID); err == nil {
 			log.Printf("[downloads] blob %s eliminato (download %s, stato %s)", b.ID, id, b.Status)
 			m.deleteBlob(b)
@@ -1009,6 +1036,12 @@ func (m *Manager) finish(b *blob, upgrade bool, err error, canceled bool) {
 	}
 	switch {
 	case err == nil:
+		// A Cancel/Delete racing the job's final write removed the file and
+		// set its own state: a late completed must not leave a file-less blob.
+		if !fileExists(m.finalPath(b.ID)) {
+			setBlob(b.ID, `status=?, error=''`, StatusCanceled)
+			return
+		}
 		log.Printf("[downloads] blob %s completato", b.ID)
 		if cur, _ := loadBlob(b.ID); cur != nil && cur.Upgrade {
 			m.planUpgrade(b.ID, b.PluginID, cur.Height, 0)
