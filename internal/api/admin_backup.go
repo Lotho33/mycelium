@@ -22,17 +22,19 @@ import (
 //	GET  /admin/backup/status          staged backup, schedule, last result
 //	POST /admin/backup/apply           {password, selection} → schedule + restart
 //	POST /admin/backup/discard         drop the staged backup
-//	GET  /admin/backup/safety/{name}   download a pre-import safety copy
+//	POST /admin/backup/safety/{name}   {password} → download a pre-import safety copy
 func RegisterBackupRoutes(mux *http.ServeMux) {
 	auth := adminAuthMiddleware
-	// Export hands out every secret and apply replaces them: both re-check the
-	// admin password, rate limited like the other destructive actions.
+	// Export, apply and the safety copy all hand out every secret (apply
+	// replaces them): all three re-check the admin password, rate limited
+	// like the other destructive actions. A stolen session cookie alone must
+	// not be enough to download them.
 	mux.HandleFunc("POST /admin/backup/export", rateLimitMiddleware(wipeLimiter, auth(exportBackupHandler)))
 	mux.HandleFunc("POST /admin/backup/apply", rateLimitMiddleware(wipeLimiter, auth(applyBackupHandler)))
 	mux.HandleFunc("POST /admin/backup/inspect", auth(inspectBackupHandler))
 	mux.HandleFunc("GET /admin/backup/status", auth(backupStatusHandler))
 	mux.HandleFunc("POST /admin/backup/discard", auth(discardBackupHandler))
-	mux.HandleFunc("GET /admin/backup/safety/{name}", auth(safetyCopyHandler))
+	mux.HandleFunc("POST /admin/backup/safety/{name}", rateLimitMiddleware(wipeLimiter, auth(safetyCopyHandler)))
 }
 
 // MaxBackupUpload caps an uploaded backup.
@@ -175,7 +177,20 @@ func applyBackupHandler(w http.ResponseWriter, r *http.Request) {
 	selfRestartSoon()
 }
 
+// safetyCopyHandler serves a pre-import safety copy, which holds every secret
+// in clear (the admin needs it unencrypted to reimport and undo a restore),
+// so it asks for the admin password like export does.
 func safetyCopyHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "richiesta non valida", http.StatusBadRequest)
+		return
+	}
+	if !checkAdminPassword(w, body.Password) {
+		return
+	}
 	name := r.PathValue("name")
 	p := backup.SafetyCopyPath(name)
 	if p == "" {

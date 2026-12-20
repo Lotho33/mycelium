@@ -2776,6 +2776,39 @@ async function exportBackup() {
     });
 }
 
+// The pre-import safety copy holds every secret in clear (it must stay
+// reimportable), so it needs the admin password too, like export.
+async function downloadSafetyCopy(name) {
+    await dialog({
+        title: t('Copia di sicurezza precedente'),
+        body: html`<span>${t('Il file contiene la password amministratore, le chiavi del server, gli accessi dei plugin e le configurazioni VPN.')}</span>`,
+        fields: [
+            { name: 'password', label: t('Password amministratore'), type: 'password', required: true, autocomplete: 'current-password' },
+        ],
+        confirm: t('Scarica'),
+        onSubmit: async v => {
+            let res;
+            try {
+                res = await fetch('/admin/backup/safety/' + encodeURIComponent(name), {
+                    method: 'POST', credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: v.password }),
+                });
+            } catch { return t('Server non raggiungibile.'); }
+            if (res.status === 401) { location.href = '/admin/login'; return; }
+            if (!res.ok) return (await res.text().catch(() => '')).trim() || t('Errore {status}', { status: res.status });
+            const fname = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || name;
+            const url = URL.createObjectURL(await res.blob());
+            const a = Object.assign(document.createElement('a'), { href: url, download: fname });
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10_000);
+            toast(t('Copia di sicurezza scaricata.'), 'ok');
+        },
+    });
+}
+
 async function uploadBackup(file, passphrase) {
     const fd = new FormData();
     fd.append('passphrase', passphrase || ''); // before the file: the server reads it first
@@ -2939,7 +2972,7 @@ async function loadBackupStatus() {
             <small>${t('Dal backup del {date} di {host}.', { date: fmtDateTime(last.source?.created_at), host: last.source?.hostname || '—' })}
                 ${Object.entries(last.imported || {}).filter(([, n]) => n > 0).map(([k, n]) => `${t(sections[k] || k)} ${k === 'devices' || k === 'vpn' ? '✓' : n}`).join(' · ')}</small>
             ${(last.errors || []).map(e => html`<small class="danger-text">${e}</small>`)}</span>
-            ${last.safety_copy ? html`<a class="btn btn-ghost" href="/admin/backup/safety/${encodeURIComponent(last.safety_copy)}" download>${icon('download')}${t('Copia precedente')}</a>` : ''}</div>` : ''}`);
+            ${last.safety_copy ? html`<button class="btn btn-ghost" data-action="backup-safety" data-name="${last.safety_copy}">${icon('download')}${t('Copia precedente')}</button>` : ''}</div>` : ''}`);
     box._staged = staged || null;
 }
 
@@ -3189,6 +3222,7 @@ document.addEventListener('click', async e => {
         }
         case 'mem-profile': memoryProfile(b); break;
         case 'backup-export': exportBackup(); break;
+        case 'backup-safety': downloadSafetyCopy(b.dataset.name); break;
         case 'backup-import': $('#backup-file').click(); break;
         case 'backup-review': { const s = $('#backup-status')._staged; if (s) await reviewBackup(s); loadBackupStatus(); break; }
         case 'backup-discard': await post('/admin/backup/discard'); toast(t('Ripristino annullato.'), 'ok'); loadBackupStatus(); break;

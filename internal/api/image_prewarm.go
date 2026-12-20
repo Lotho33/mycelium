@@ -142,7 +142,7 @@ func prewarmWorker() {
 	}()
 	done := 0
 	for u := range imgPrewarmCh {
-		if prewarmOne(u) {
+		if prewarmOneSafe(u) {
 			done++
 		}
 		imgPrewarmMu.Lock()
@@ -154,6 +154,18 @@ func prewarmWorker() {
 			done = 0
 		}
 	}
+}
+
+// prewarmOneSafe is prewarmOne with a recover per item: a panic on one URL
+// must not kill the worker — imgPrewarmOnce has already fired, so it could
+// never be restarted, and the URL would stay marked as queued forever.
+func prewarmOneSafe(u string) (done bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[img] prewarm: PANIC recuperato su %s: %v", u, r)
+		}
+	}()
+	return prewarmOne(u)
 }
 
 // prewarmOne converts u into the cache unless it is there already or a
@@ -225,8 +237,10 @@ func prewarmOne(u string) bool {
 			return false
 		}
 	} else {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		var err error
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return false
+		}
 		if out, _, _, _, _, err = imgFetchEncode(req, u); err != nil {
 			return false
 		}
