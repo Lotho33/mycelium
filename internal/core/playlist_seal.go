@@ -120,7 +120,11 @@ func UnsealPlaylist(content []byte, key []byte, rule PlaylistSeal) ([]byte, bool
 		}
 		if strings.HasPrefix(line, "#") {
 			if v, ok := strings.CutPrefix(line, "#EXT-X-MEDIA-SEQUENCE:"); ok {
-				seq, _ = strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+				n, perr := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+				if perr != nil {
+					return content, false, fmt.Errorf("media sequence non valida: %w", perr)
+				}
+				seq = n
 			}
 			if strings.HasPrefix(line, "#EXT-X-STREAM-INF") {
 				return content, false, nil // a master: its URIs are never sealed
