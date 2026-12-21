@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -196,6 +197,11 @@ func (h *AuthHandler) DeleteProfile(ctx context.Context, req *gen.DeleteProfileR
 	// A PIN-protected profile can't be deleted by someone who can't open it.
 	if err := requireProfileAccess(ctx, deviceID, req.ProfileId); err != nil {
 		return nil, err
+	}
+	// The id names a file on disk (deleteProfile), so it must exist: an
+	// unknown or escaping one is refused here, as in UpdateProfile.
+	if _, err := getProfileRow(req.ProfileId); err != nil {
+		return nil, status.Error(codes.NotFound, "profile not found")
 	}
 	if err := deleteProfile(req.ProfileId); err != nil {
 		return nil, internalError("db error", err)
@@ -724,7 +730,12 @@ func deleteProfile(profileID string) error {
 	// PIN trusts/sessions, downloads, "La mia lista", plugin secrets and the
 	// picture set from the dashboard (api/profile_avatar.go) go with it.
 	forgetProfileAccess(profileID)
-	_ = os.Remove(core.AppPath("data", "avatars", profileID+".jpg"))
+	// The id builds a path: remove the picture only while it stays inside
+	// data/avatars, so an id like "../../victim" can't take another file.
+	avatar := core.AppPath("data", "avatars", profileID+".jpg")
+	if filepath.Dir(avatar) == core.AppPath("data", "avatars") {
+		_ = os.Remove(avatar)
+	}
 	downloads.M.DeleteOwner(profileID)
 	if err := managers.DB.DeleteMyListForOwner(profileID); err != nil {
 		return err

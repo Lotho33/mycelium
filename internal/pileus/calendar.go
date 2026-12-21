@@ -203,8 +203,9 @@ func pluginCalendar(ctx context.Context, pluginID string, from, to time.Time, fo
 	sort.Strings(follows)
 	sum := sha256.Sum256([]byte(strings.Join(follows, "\x00")))
 	// Version and settings are in the key: an updated or reconfigured plugin
-	// is asked again at once instead of serving the old answer.
-	key := pluginID + "@" + calendarPluginStamp(pluginID) + "|" + from.Format("2006-01-02") + "|" + to.Format("2006-01-02") + "|" + hex.EncodeToString(sum[:8])
+	// is asked again at once instead of serving the old answer. The profile is
+	// too: the call carries it and the plugin may answer differently per profile.
+	key := pluginID + "@" + calendarPluginStamp(pluginID) + "|" + profileID + "|" + from.Format("2006-01-02") + "|" + to.Format("2006-01-02") + "|" + hex.EncodeToString(sum[:8])
 	now := calendarNow()
 	calendarMu.Lock()
 	if c, ok := calendarCache[key]; ok && now.Before(c.expires) {
