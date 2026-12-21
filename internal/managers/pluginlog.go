@@ -1,7 +1,9 @@
 package managers
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +14,9 @@ import (
 const (
 	pluginLogMaxBytes = 2 * 1024 * 1024 // 2 MB per file
 	pluginLogMaxFiles = 3               // keep .log + 2 rotated
+	// pluginLogReopenEvery caps how often Append retries a failed log open,
+	// so a broken log directory costs one open per N lines instead of one per line.
+	pluginLogReopenEvery = 64
 )
 
 // PluginLogBuffer keeps a plugin's last N log lines in memory and writes
@@ -26,6 +31,10 @@ type PluginLogBuffer struct {
 	logFile *os.File
 	logPath string
 	written int64
+	// sinceOpen counts appends since the last reopen attempt; warnLogged makes
+	// sure a failing log directory is reported once, not on every retry.
+	sinceOpen  int
+	warnLogged bool
 }
 
 func newPluginLogBuffer(pluginID string, maxLines int) *PluginLogBuffer {
@@ -41,15 +50,28 @@ func newPluginLogBuffer(pluginID string, maxLines int) *PluginLogBuffer {
 func (b *PluginLogBuffer) openLogFile() {
 	f, err := os.OpenFile(b.logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
+		b.warnLog("apertura log", err)
 		return
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
+		b.warnLog("stat log", err)
 		return
 	}
 	b.logFile = f
 	b.written = info.Size()
+	b.sinceOpen = 0
+}
+
+// warnLog reports a log-file failure once: the log file is the channel that
+// may be broken, so the error has nowhere else to go. Called with fileMu held.
+func (b *PluginLogBuffer) warnLog(op string, err error) {
+	if b.warnLogged {
+		return
+	}
+	b.warnLogged = true
+	log.Printf("⚠️ %s plugin (%s): %v", op, b.logPath, err)
 }
 
 func (b *PluginLogBuffer) rotate() {
@@ -64,7 +86,10 @@ func (b *PluginLogBuffer) rotate() {
 		if i == 1 {
 			newer = b.logPath
 		}
-		os.Rename(newer, older)
+		// ENOENT is normal: the rotated file may not exist yet.
+		if err := os.Rename(newer, older); err != nil && !errors.Is(err, os.ErrNotExist) {
+			b.warnLog("rotazione log", err)
+		}
 	}
 	b.written = 0
 	b.openLogFile()
@@ -88,7 +113,17 @@ func (b *PluginLogBuffer) Append(line string) {
 	b.fileMu.Lock()
 	defer b.fileMu.Unlock()
 	if b.logFile == nil {
-		return
+		// A failed rotation must not silence logging for the rest of the
+		// process: retry the open, throttled so a broken directory does not
+		// cost an open syscall per line.
+		b.sinceOpen++
+		if b.sinceOpen < pluginLogReopenEvery {
+			return
+		}
+		b.openLogFile()
+		if b.logFile == nil {
+			return
+		}
 	}
 	data := []byte(line + "\n")
 	if b.written+int64(len(data)) > pluginLogMaxBytes {
