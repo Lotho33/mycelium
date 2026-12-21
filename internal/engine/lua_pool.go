@@ -308,6 +308,18 @@ func lockdownStdlib(L *lua.LState) {
 	for _, g := range []string{"io", "debug", "dofile", "loadfile", "load", "loadstring", "coroutine"} {
 		L.SetGlobal(g, lua.LNil)
 	}
+	// Clearing the globals alone is not enough: lua.NewState()'s OpenLibs stored
+	// the ORIGINAL library tables in the registry's _LOADED (== package.loaded),
+	// and require() returns _LOADED[name] before it consults the loaders, so
+	// require("os").execute / require("io").open would hand back process and
+	// filesystem control whatever the globals, package.path and _LOADERS say.
+	// Align the registry with what the globals expose.
+	if loaded, ok := L.GetField(L.Get(lua.RegistryIndex), "_LOADED").(*lua.LTable); ok {
+		loaded.RawSetString("os", safeOS)
+		for _, g := range []string{"io", "debug", "coroutine"} {
+			loaded.RawSetString(g, lua.LNil)
+		}
+	}
 	// string.rep is the one stdlib call that allocates without bound from a
 	// single line ("x"):rep(2^34); the string metatable indexes this same
 	// table, so the method form is capped too.
@@ -335,6 +347,21 @@ func lockdownStdlib(L *lua.LState) {
 // maxStringRepBytes caps the result of string.rep.
 const maxStringRepBytes = 32 << 20
 
+// repPollInterval is how often the rep loop re-checks the call's context.
+const repPollInterval = 1024
+
+// stringRepOverCap reports whether repeating a (str + sep) piece n times would
+// exceed the cap. It divides instead of multiplying: (len(str) + len(sep)) * n
+// overflows int64 for a big enough n and wraps to a small or negative value,
+// which would let the cap be bypassed and the process OOM-killed. An empty
+// piece has no bytes to cap, so there the count itself is bounded.
+func stringRepOverCap(total, n int) bool {
+	if total > 0 {
+		return n > maxStringRepBytes/total
+	}
+	return n > maxStringRepBytes
+}
+
 func cappedStringRep(L *lua.LState) int {
 	str := L.CheckString(1)
 	n := L.CheckInt(2)
@@ -343,12 +370,24 @@ func cappedStringRep(L *lua.LState) int {
 		L.Push(lua.LString(""))
 		return 1
 	}
-	if int64(len(str)+len(sep))*int64(n) > maxStringRepBytes {
+	if stringRepOverCap(len(str)+len(sep), n) {
 		L.RaiseError("string.rep: result over %d bytes", maxStringRepBytes)
 	}
+	// This is Go code, so the VM's per-instruction check of the call's context
+	// never runs here: the loop must honour it itself, or a single string.rep
+	// outlives the call's timeout and the abandoned LState leaks for good (see
+	// callWithTimeout and LuaPool.DiscardAndReplace).
+	ctx := L.Context()
 	var b strings.Builder
 	b.Grow((len(str) + len(sep)) * n)
 	for i := 0; i < n; i++ {
+		if ctx != nil && i%repPollInterval == 0 {
+			select {
+			case <-ctx.Done():
+				L.RaiseError("string.rep: %v", ctx.Err())
+			default:
+			}
+		}
 		if i > 0 {
 			b.WriteString(sep)
 		}
