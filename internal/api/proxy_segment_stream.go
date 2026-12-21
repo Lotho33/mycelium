@@ -391,22 +391,35 @@ func serveJoined(w http.ResponseWriter, r *http.Request, st *segFlightStream, st
 	return true
 }
 
+// tsTailHoldLimit caps how much of a held tail is kept: past it the bytes are
+// dropped and counted as trimmed. Without a cap a corrupt body (an error page
+// spliced in, a truncated segment) would be buffered whole here, out of
+// segPipe's reach and so out of its segmentBufferLimit backpressure.
+const tsTailHoldLimit = 256 << 10
+
 // tsTailGuard streams MPEG-TS packets and applies trimTSTail's rule on the
 // fly: bytes after the first packet that doesn't start with the sync byte
 // are held back; they are released as soon as the sync pattern resumes (a
 // corrupt packet mid-way), and dropped at the end if it never does (junk
-// appended to the segment, or a trailing partial packet).
+// appended to the segment, or a trailing partial packet). A held tail longer
+// than tsTailHoldLimit is dropped as junk while it arrives.
 type tsTailGuard struct {
 	out     io.Writer
 	pend    []byte
 	held    bool // a bad packet was seen: hold everything after it
 	free    bool // sync resumed after a bad packet: pass everything
+	dropped bool // the held tail outgrew the cap: nothing is released any more
+	scanned int  // pend was scanned for a sync up to here
 	trimmed int
 }
 
 func (g *tsTailGuard) Write(p []byte) (int, error) {
 	if g.free {
 		return g.out.Write(p)
+	}
+	if g.dropped {
+		g.trimmed += len(p)
+		return len(p), nil
 	}
 	g.pend = append(g.pend, p...)
 	if !g.held {
@@ -422,12 +435,28 @@ func (g *tsTailGuard) Write(p []byte) (int, error) {
 			g.pend = append(g.pend[:0], g.pend[n:]...)
 		}
 	}
+	if !g.held {
+		return len(p), nil
+	}
+	if over := len(g.pend) - tsTailHoldLimit; over > 0 {
+		g.trimmed += over
+		g.dropped = true
+		g.pend = g.pend[:tsTailHoldLimit]
+		return len(p), nil
+	}
 	// Wait for 4 packets' worth so tsSyncOffset checks as many syncs as it
-	// would on the whole tail.
-	if g.held && len(g.pend) >= 4*188 && tsSyncOffset(g.pend) >= 0 {
-		g.free = true
-		g.out.Write(g.pend)
-		g.pend = nil
+	// would on the whole tail, then look only at what is new: rescanning all
+	// of pend at every write would cost time quadratic in the tail.
+	if len(g.pend) >= 4*188 {
+		if tsSyncOffsetFrom(g.pend, g.scanned) >= 0 {
+			g.free = true
+			g.out.Write(g.pend)
+			g.pend = nil
+		} else {
+			// Candidates below len-2*188 were the only ones decided; the last
+			// ones are still open, so resume there.
+			g.scanned = max(0, len(g.pend)-2*188)
+		}
 	}
 	return len(p), nil
 }
@@ -437,10 +466,12 @@ func (g *tsTailGuard) finish() {
 	if len(g.pend) == 0 {
 		return
 	}
-	if tsSyncOffset(g.pend) >= 0 {
+	// Once part of the tail was dropped, releasing what is left would splice a
+	// gap into the stream: it goes too.
+	if !g.dropped && tsSyncOffset(g.pend) >= 0 {
 		g.out.Write(g.pend)
 	} else {
-		g.trimmed = len(g.pend)
+		g.trimmed += len(g.pend)
 	}
 	g.pend = nil
 }

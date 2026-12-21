@@ -427,8 +427,16 @@ func segmentURLs(mediaURL string, body []byte, max int, startSec float64) []stri
 // or -1: a 0x47 sync byte repeated at 188-byte stride, at least 3 times (4
 // when b is long enough), since 2 match random data too often.
 func tsSyncOffset(b []byte) int {
+	return tsSyncOffsetFrom(b, 0)
+}
+
+// tsSyncOffsetFrom is tsSyncOffset over the candidates at or after from: the
+// bytes before from were scanned with less data, and a candidate that found a
+// non-sync byte there stays a non-match as the buffer grows, so it can't be
+// picked up again.
+func tsSyncOffsetFrom(b []byte, from int) int {
 	const stride, confirm, maxCheck = 188, 3, 4
-	for i := 0; i+(confirm-1)*stride < len(b); i++ {
+	for i := from; i+(confirm-1)*stride < len(b); i++ {
 		if b[i] != 0x47 {
 			continue
 		}
