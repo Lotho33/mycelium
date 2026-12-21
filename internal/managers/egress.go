@@ -133,12 +133,47 @@ func UpsertEgressProfile(p EgressProfile) error {
 	return saveEgressLocked(append(list, p))
 }
 
+// egressToggleMu serializes SetEgressEnabled: the wireproxy start runs
+// outside egressMu, so two toggles of one profile could otherwise interleave
+// and leave the saved flag and the process disagreeing.
+var egressToggleMu sync.Mutex
+
 // SetEgressEnabled flips a profile's enabled flag. For a wireproxy-backed
 // profile it also brings the subprocess up or down to match.
 func SetEgressEnabled(name string, enabled bool) error {
+	egressToggleMu.Lock()
+	defer egressToggleMu.Unlock()
 	name = strings.ToLower(strings.TrimSpace(name))
 	egressMu.Lock()
 	list := loadEgressLocked()
+	idx := -1
+	for i := range list {
+		if list[i].Name == name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		egressMu.Unlock()
+		return fmt.Errorf("egress %q non trovato", name)
+	}
+	prev := list[idx]
+	want := prev
+	want.Enabled = enabled
+	egressMu.Unlock()
+	// An enabled wireproxy exit is where every VPN-routed call leaves the box:
+	// start its process first and persist the flag only once it answers. Saving
+	// the flag up front would leave ResolveEgressProxy handing out a port nobody
+	// listens on when the start fails — wireproxy has no auto-restart, so nothing
+	// would ever retry it. The apply runs unlocked: egressMu guards the resolve
+	// hot path and a stop can wait seconds for the old process to exit.
+	if enabled && want.Kind == "wireproxy" {
+		if err := ApplyWireproxyEgress(want); err != nil {
+			return fmt.Errorf("profilo non attivato: %w", err)
+		}
+	}
+	egressMu.Lock()
+	list = loadEgressLocked()
 	var found *EgressProfile
 	var serr error
 	for i := range list {
@@ -154,11 +189,15 @@ func SetEgressEnabled(name string, enabled bool) error {
 		return fmt.Errorf("egress %q non trovato", name)
 	}
 	if serr != nil {
+		if enabled && want.Kind == "wireproxy" {
+			// The registry stays off: don't leave a tunnel up behind it.
+			_ = ApplyWireproxyEgress(prev)
+		}
 		return fmt.Errorf("salvataggio fallito: %w", serr)
 	}
-	if found.Kind == "wireproxy" {
-		if err := ApplyWireproxyEgress(*found); err != nil {
-			return fmt.Errorf("profilo salvato ma il processo wireproxy non ha risposto: %w", err)
+	if !enabled && want.Kind == "wireproxy" {
+		if err := ApplyWireproxyEgress(want); err != nil {
+			return fmt.Errorf("profilo disattivato ma il processo wireproxy non si è fermato: %w", err)
 		}
 	}
 	return nil
