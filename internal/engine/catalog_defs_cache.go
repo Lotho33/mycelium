@@ -12,7 +12,10 @@ import (
 // unreachable" while the server was fine. Now the last list is kept per
 // plugin version and refreshed in the background, one call at a time; a
 // caller waits at most catDefsWait for a refresh and otherwise gets the last
-// known list (the manifest's when there is none yet).
+// known list (the manifest's when there is none yet). A stale list of the
+// same version is served at once — stale-while-revalidate — so a caller never
+// blocks on Lua for a list it already has; only a version with nothing known
+// yet waits.
 
 const (
 	// catDefsFresh: a list younger than this is served without a refresh.
@@ -72,6 +75,13 @@ func (c *catalogDefsCache) get(id, version string, load func() ([]LuaCatalogDef,
 	}
 	c.mu.Unlock()
 
+	// Known list of this version, just stale: keep it, the refresh above is
+	// already running and will replace it. Waiting here would serialise every
+	// caller of ListPlugins on the Lua pool.
+	if have {
+		return e.defs
+	}
+
 	select {
 	case <-ch:
 		c.mu.Lock()
@@ -81,9 +91,6 @@ func (c *catalogDefsCache) get(id, version string, load func() ([]LuaCatalogDef,
 			return e2.defs
 		}
 	case <-time.After(c.wait):
-	}
-	if have {
-		return e.defs
 	}
 	return fallback
 }
