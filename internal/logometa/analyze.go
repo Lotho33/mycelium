@@ -30,8 +30,8 @@ type Meta struct {
 }
 
 const (
-	// sampleWidth: logos are measured on a copy this wide (enough for the
-	// statistics, cheap at any source size).
+	// sampleWidth: logos are measured on a copy whose longest side is this
+	// long (enough for the statistics, cheap at any source size).
 	sampleWidth = 160
 	// visibleAlpha: pixels at least this opaque count as part of the logo.
 	visibleAlpha = 128
@@ -78,9 +78,9 @@ func Analyze(img image.Image) Meta {
 		return m
 	}
 	sw, sh := w, h
-	if sw > sampleWidth {
-		sw = sampleWidth
-		sh = max(1, h*sampleWidth/w)
+	if long := max(w, h); long > sampleWidth {
+		sw = max(1, w*sampleWidth/long)
+		sh = max(1, h*sampleWidth/long)
 	}
 	s := image.NewNRGBA(image.Rect(0, 0, sw, sh))
 	xdraw.ApproxBiLinear.Scale(s, s.Bounds(), img, b, xdraw.Src, nil)

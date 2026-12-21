@@ -75,6 +75,9 @@ var (
 	entries map[string]*entry
 	pending = map[string]bool{}
 	dirty   bool
+	// Forget starts a new generation: a measurement that began before the wipe
+	// is dropped when it comes back instead of writing back what was removed.
+	generation uint64
 
 	startOnce sync.Once
 	queue     chan string
@@ -150,12 +153,27 @@ func enqueue(u string) {
 
 func worker() {
 	for u := range queue {
-		measure(u)
+		// One bad logo must not end this goroutine (SafeGo would not restart
+		// it and the whole queue would stall) nor leave u pending.
+		func() {
+			defer core.Guard("logometa/measure " + shortURL(u))
+			measure(u)
+		}()
 	}
 }
 
 func measure(u string) {
 	e := &entry{At: now().Unix()}
+	// Pending is cleared even when the measurement panics: a URL left pending
+	// is dropped by enqueue for good.
+	defer func() {
+		mu.Lock()
+		delete(pending, u)
+		mu.Unlock()
+	}()
+	mu.RLock()
+	gen := generation
+	mu.RUnlock()
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	img, err := fetch(ctx, u)
 	cancel()
@@ -168,11 +186,12 @@ func measure(u string) {
 		e.Meta = Analyze(img)
 	}
 	mu.Lock()
-	entries[u] = e
-	delete(pending, u)
-	dirty = true
-	if len(entries) > maxEntries {
-		evictOldest()
+	if gen == generation { // wiped meanwhile: the measurement is not kept
+		entries[u] = e
+		dirty = true
+		if len(entries) > maxEntries {
+			evictOldest()
+		}
 	}
 	mu.Unlock()
 }
@@ -308,7 +327,8 @@ func saver() {
 	}
 }
 
-// save writes the entries when they changed (tmp + rename).
+// save writes the entries when they changed (tmp + rename). A failed save
+// sets dirty again, so it is retried on the next tick.
 func save() {
 	mu.Lock()
 	if !dirty {
@@ -316,21 +336,28 @@ func save() {
 		return
 	}
 	data, err := json.Marshal(entries)
+	// Cleared here, under the same lock as the snapshot: a measurement that
+	// lands while the file is written sets it again and is saved next time.
 	dirty = false
 	mu.Unlock()
-	if err != nil {
-		return
-	}
 	p := storePath()
-	if p == "" {
+	if err == nil && p == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(p), 0o755)
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil || os.Rename(tmp, p) != nil {
-		_ = os.Remove(tmp)
+	if err == nil {
+		tmp := p + ".tmp"
+		if err = os.WriteFile(tmp, data, 0o644); err == nil {
+			err = os.Rename(tmp, p)
+		}
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}
+	if err != nil {
+		log.Printf("[logometa] save: %v", err)
 		mu.Lock()
 		dirty = true
 		mu.Unlock()
@@ -342,6 +369,8 @@ func Forget() {
 	start()
 	mu.Lock()
 	entries = map[string]*entry{}
+	pending = map[string]bool{} // queued or in-flight URLs may be measured again
+	generation++
 	dirty = true
 	mu.Unlock()
 	if p := storePath(); p != "" {

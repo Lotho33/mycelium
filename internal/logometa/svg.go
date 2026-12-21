@@ -16,6 +16,9 @@ import (
 const (
 	maxSVGBytes = 1 << 20 // logos are a few KB; parsing is bounded by this
 	svgRasterPx = 512     // longer side of the raster measured
+	// maxSVGSide: a logo never declares a viewBox this wide. Beyond it the
+	// declared size is meaningless and svgRasterPx*vh would overflow float64.
+	maxSVGSide = 1e6
 )
 
 // looksLikeSVG reports whether raw is an SVG document (the start of it:
@@ -43,11 +46,17 @@ func rasterizeSVG(raw []byte) (image.Image, error) {
 	if !(vw > 0 && vh > 0) || math.IsInf(vw, 0) || math.IsInf(vh, 0) {
 		return nil, fmt.Errorf("svg without a usable size")
 	}
+	if vw > maxSVGSide || vh > maxSVGSide {
+		return nil, fmt.Errorf("svg viewBox too large: %gx%g", vw, vh)
+	}
+	// The scaled side is clamped to [1, svgRasterPx] before the int()
+	// conversion: an out-of-range float would become a negative dimension and
+	// panic image.NewRGBA.
 	w, h := svgRasterPx, svgRasterPx
 	if vw >= vh {
-		h = int(math.Max(1, math.Round(svgRasterPx*vh/vw)))
+		h = int(math.Min(svgRasterPx, math.Max(1, math.Round(svgRasterPx*vh/vw))))
 	} else {
-		w = int(math.Max(1, math.Round(svgRasterPx*vw/vh)))
+		w = int(math.Min(svgRasterPx, math.Max(1, math.Round(svgRasterPx*vw/vh))))
 	}
 	icon.SetTarget(0, 0, float64(w), float64(h))
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
