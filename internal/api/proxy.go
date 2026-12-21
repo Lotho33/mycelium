@@ -486,8 +486,8 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 		rewritten = injectExtSubs(rewritten, extSubs, proxyBase)
 	}
 	if !isMaster && isLiveMediaPlaylist(content) {
-		// Same distance from the live edge on every screen (proxy_live.go).
-		rewritten = insertAfterHeader(rewritten, liveSyncTags(content))
+		// Same distance from the live edge for a given client (proxy_live.go).
+		rewritten = insertAfterHeader(rewritten, liveSyncTags(content, r))
 	}
 
 	out := strings.Join(rewritten, "\n")

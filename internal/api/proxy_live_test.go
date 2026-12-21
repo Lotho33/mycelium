@@ -107,10 +107,12 @@ func TestLivePlaylistTTL(t *testing.T) {
 
 // Tags the upstream sets itself are kept as they are.
 func TestLiveSyncTags_KeepsUpstreamOnes(t *testing.T) {
-	if tags := liveSyncTags([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-START:TIME-OFFSET=-6\n#EXTINF:4,\na.ts\n")); len(tags) != 1 || tags[0] != "#EXT-X-SERVER-CONTROL:HOLD-BACK=12" {
+	home := httptest.NewRequest(http.MethodGet, "/", nil)
+	home.RemoteAddr = "10.0.0.50:5555"
+	if tags := liveSyncTags([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-START:TIME-OFFSET=-6\n#EXTINF:4,\na.ts\n"), home); len(tags) != 1 || tags[0] != "#EXT-X-SERVER-CONTROL:HOLD-BACK=12" {
 		t.Fatalf("tags = %v", tags)
 	}
-	if tags := liveSyncTags([]byte("#EXTM3U\n#EXTINF:4,\na.ts\n")); tags != nil {
+	if tags := liveSyncTags([]byte("#EXTM3U\n#EXTINF:4,\na.ts\n"), home); tags != nil {
 		t.Fatalf("no target duration: %v", tags)
 	}
 	got := insertAfterHeader([]string{"#EXTM3U", "#EXTINF:4,", "a.ts"}, []string{"#X"})

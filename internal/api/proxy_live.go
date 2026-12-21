@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"net"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -109,14 +111,50 @@ func liveBufferTail(l *raList) {
 	}
 }
 
+// liveSyncSegs is how many target durations a player at home keeps from the
+// live edge: the minimum HOLD-BACK the HLS spec allows.
+const liveSyncSegs = 3
+
+// liveSyncSegsTailnet is what a player reaching the server through the
+// tailnet keeps instead, and liveHoldBackMax caps it in seconds.
+const (
+	liveSyncSegsTailnet = 6
+	liveHoldBackMax     = 36
+)
+
+// liveTailnetV6 is the tailnet's IPv6 range: 100.64.0.0/10 alone misses it.
+var liveTailnetV6 = func() *net.IPNet { _, n, _ := net.ParseCIDR("fd7a:115c:a1e0::/48"); return n }()
+
+// fromTailnet reports whether the peer address is a tailnet device.
+func fromTailnet(peer string) bool {
+	ip := net.ParseIP(peer)
+	return ip != nil && (setupCGNAT.Contains(ip) || liveTailnetV6.Contains(ip))
+}
+
+// liveHoldBackSegs: a peer outside the tailnet dials a local player, 3 target
+// durations of margin are enough and every screen must steer to the same goal.
+// A tailnet peer goes through a relay whose latency varies, and 3 segments of
+// margin stall the stream there, so it gets 6 — but never past
+// liveHoldBackMax seconds, or a long target duration would start it further
+// back than the playlist's own window covers.
+func liveHoldBackSegs(r *http.Request, td int) int {
+	if !fromTailnet(realIP(r)) {
+		return liveSyncSegs
+	}
+	td = max(td, 1)
+	return max(min(liveSyncSegsTailnet, liveHoldBackMax/td), 1)
+}
+
 // liveSyncTags gives every player of a live stream the same distance from
 // the live edge: EXT-X-START (where to start) and HOLD-BACK (the target the
 // player steers back to after a stall, e.g. ExoPlayer adjusting its speed by
 // a few percent). Without them each player picks its own and one that
 // rebuffered stays behind for good: two screens in one house would hear the
-// same goal seconds apart. 3 target durations is the minimum HOLD-BACK the
-// HLS spec allows. Tags the upstream already sets are kept.
-func liveSyncTags(content []byte) []string {
+// same goal seconds apart. Tags the upstream already sets are kept. The
+// distance depends on the client (liveHoldBackSegs), so it is read from the
+// request here, on the rewritten copy: the cached playlist is shared by every
+// player of the stream and must not carry one client's margin.
+func liveSyncTags(content []byte, r *http.Request) []string {
 	m := reTargetDuration.FindSubmatch(content)
 	if m == nil {
 		return nil
@@ -125,7 +163,7 @@ func liveSyncTags(content []byte) []string {
 	if err != nil || td <= 0 {
 		return nil
 	}
-	off := 3 * td
+	off := liveHoldBackSegs(r, td) * td
 	var tags []string
 	if !bytes.Contains(content, []byte("#EXT-X-START")) {
 		tags = append(tags, "#EXT-X-START:TIME-OFFSET=-"+strconv.Itoa(off)+",PRECISE=YES")
