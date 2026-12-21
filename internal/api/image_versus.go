@@ -11,6 +11,7 @@ import (
 	stddraw "image/draw"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -43,6 +44,14 @@ const (
 	versusFigureH    = 470
 	versusFigureMaxW = 420
 	versusVersion    = "v4"
+	// imgVersusWorkPixels: what versus actually works on. Both badges end up
+	// inside versusBadgeBox/versusFigureH, so a bigger source is shrunk first
+	// (imgVersusShrink): /img/versus is unauthenticated and holds an
+	// imgConvSem slot for the whole conversion, while opaqueBounds looks at
+	// every source pixel — on a low-end box, where imgConversions() is 1, a
+	// source at imgMaxSourcePixels would tie the only slot up for seconds and
+	// queue every other image of the dashboard behind it.
+	imgVersusWorkPixels = 600_000
 )
 
 // ImageVersus serves the versus cover of h and a (see the file comment).
@@ -174,6 +183,9 @@ func versusEncode(home, away image.Image) ([]byte, error) {
 }
 
 func versusDraw(home, away image.Image) *image.NRGBA {
+	// Before the per-pixel stages (badgeTint, opaqueBounds, the scaling), so
+	// they never run on more than imgVersusWorkPixels pixels.
+	home, away = imgVersusShrink(home), imgVersusShrink(away)
 	dst := image.NewNRGBA(image.Rect(0, 0, versusW, versusH))
 	hc, ac := badgeTint(home), badgeTint(away)
 	base := color.NRGBA{18, 18, 22, 255}
@@ -238,8 +250,32 @@ func versusPlace(dst *image.NRGBA, src image.Image, cx, cy int) {
 	}
 	w, h := r.Dx(), r.Dy()
 	scaled := image.NewNRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), src, sb, xdraw.Over, nil)
+	// CatmullRom costs ~60x ApproxBiLinear on a wide reduction: past 4x per
+	// axis the crest is a few hundred pixels anyway, so take the cheap one.
+	var scaler xdraw.Scaler = xdraw.CatmullRom
+	if int64(sb.Dx())*int64(sb.Dy()) > 16*int64(w*h) {
+		scaler = xdraw.ApproxBiLinear
+	}
+	scaler.Scale(scaled, scaled.Bounds(), src, sb, xdraw.Over, nil)
 	stddraw.Draw(dst, r, scaled, image.Point{}, stddraw.Over)
+}
+
+// imgVersusShrink scales src down to imgVersusWorkPixels (aspect kept) when it
+// is bigger, with ApproxBiLinear: at that reduction the badge lands inside
+// versusBadgeBox regardless, and the cheap scaler is what keeps a max-size
+// source off the conversion slot. src itself when it already fits, so ordinary
+// badges keep their CatmullRom look.
+func imgVersusShrink(src image.Image) image.Image {
+	b := src.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw < 1 || sh < 1 || int64(sw)*int64(sh) <= imgVersusWorkPixels {
+		return src
+	}
+	k := math.Sqrt(float64(sw) * float64(sh) / imgVersusWorkPixels)
+	dw, dh := max(1, int(float64(sw)/k)), max(1, int(float64(sh)/k))
+	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
+	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
+	return dst
 }
 
 // badgeTint is the average colour of src's opaque pixels, lifted when too
