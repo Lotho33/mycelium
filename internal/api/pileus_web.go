@@ -111,10 +111,22 @@ const pileusWebInstalledTagKey = "pileus_web_installed_tag"
 // build doesn't come straight back, and resume with the next release.
 const pileusWebHoldTagKey = "pileus_web_hold_tag"
 
+// pileusWebInstallMu serializes the installations: the swap works on fixed
+// paths (data/pileus-web and its one data/pileus-web.bak backup slot), so
+// two of them running together — the dashboard button next to an automatic
+// update — rename those paths over each other, fail, and can delete the
+// backup, the only rollback available.
+var pileusWebInstallMu sync.Mutex
+
 // runPileusWebUpdate installs the latest web build, or the release wantTag
 // when set; it answers what the endpoint returns (status, body). Shared by
 // the dashboard button and the automatic updates.
 func runPileusWebUpdate(force bool, wantTag string) (int, map[string]any) {
+	if !pileusWebInstallMu.TryLock() {
+		return http.StatusConflict, map[string]any{"detail": "aggiornamento dell'app web già in corso"}
+	}
+	defer pileusWebInstallMu.Unlock()
+
 	repoSlug := strings.TrimSpace(managers.Settings.GetString("pileus_web_repo", defaultPileusWebRepo))
 	if repoSlug == "" {
 		return http.StatusBadRequest, map[string]any{
