@@ -96,6 +96,10 @@ func setLuaPluginState(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// Same lock as an install: this reloads manifest and scripts from disk,
+		// so it must not run beside an install merging into the same directory.
+		pluginUploadMu.Lock()
+		defer pluginUploadMu.Unlock()
 		dir, err := findLuaPluginDir(pluginID)
 		if err != nil {
 			http.Error(w, "directory plugin non trovata", http.StatusNotFound)

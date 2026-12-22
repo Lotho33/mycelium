@@ -425,6 +425,12 @@ func uninstallLuaPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Same lock as an install: the directory must not be removed while an
+	// install is merging into it, or the install's rollback would rename its
+	// backup back into plugins/<id> and reload a plugin that was just uninstalled.
+	pluginUploadMu.Lock()
+	defer pluginUploadMu.Unlock()
+
 	engine.LuaPlugins.UnloadPlugin(body.PluginID)
 
 	entries, err := os.ReadDir(core.AppPath("plugins"))
