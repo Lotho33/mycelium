@@ -64,13 +64,28 @@ func ImageVersus(w http.ResponseWriter, r *http.Request) {
 // the body of GET /img/versus, also used by /img when its upstream is one of
 // our own versus URLs (see imgSelfTarget).
 func serveVersus(w http.ResponseWriter, r *http.Request, home, away string) {
-	for _, u := range []string{home, away} {
+	badges := [2]string{home, away}
+	for i, u := range badges {
 		pu, err := url.Parse(u)
 		if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" || strings.Contains(strings.ToLower(pu.Path), ".svg") {
 			http.Error(w, "bad h/a", http.StatusBadRequest)
 			return
 		}
+		// A badge that is one of mycelium's own images is taken at its own
+		// source, never fetched over HTTP from myself: this request holds an
+		// imgConvSem slot for the whole conversion, so the inner request would
+		// wait for a second one and everything would answer "busy" after
+		// imgQueueWait (see imgSelfTarget, which ImageProxy does for its u).
+		// A badge that is one of my own versus covers has no source to fetch
+		// either.
+		inner, selfCover, _, ok := imgSelfTarget(u)
+		if !ok || selfCover != "" {
+			http.Error(w, "bad h/a", http.StatusBadRequest)
+			return
+		}
+		badges[i] = inner
 	}
+	home, away = badges[0], badges[1]
 
 	cacheFile := versusCacheFile(home, away)
 	if imgServeCached(w, r, cacheFile, home) {
