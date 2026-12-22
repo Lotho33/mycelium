@@ -315,7 +315,7 @@ func (m *Manager) runBlob(ctx context.Context, b *blob, upgrade bool) error {
 				budget = m.AvailableBytes()
 			}
 			if budget <= 0 {
-				return ErrUnavailable{Reason: "spazio sul server esaurito durante il download (quota o margine del disco)"}
+				return errNoSpace
 			}
 		}
 	}

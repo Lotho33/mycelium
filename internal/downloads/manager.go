@@ -81,6 +81,11 @@ type ErrUnavailable struct{ Reason string }
 
 func (e ErrUnavailable) Error() string { return e.Reason }
 
+// errNoSpace: the server ran out of space *while* a job was fetching. It is
+// deliberately not an ErrUnavailable — space comes back — so finish() keeps
+// the work dir and the remaining attempts instead of giving up for good.
+var errNoSpace = errors.New("spazio sul server esaurito durante il download (quota o margine del disco)")
+
 var errNotFound = errors.New("download non trovato")
 
 // IsNotFound reports whether err means the download doesn't exist (for owner).
