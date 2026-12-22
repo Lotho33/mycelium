@@ -54,7 +54,7 @@ func TestAuthInterceptor_RejectsRevokedDevice(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/mycelium.MediaPipeline/GetCatalog"}
 
 	orig := deviceActiveLookup
-	deviceActiveLookup = func(id string) (bool, string) { return id != "dev-revoked", "" }
+	deviceActiveLookup = func(id string) (bool, string, error) { return id != "dev-revoked", "", nil }
 	t.Cleanup(func() { deviceActiveLookup = orig })
 	deviceActiveCache.Delete("dev-revoked")
 
@@ -77,7 +77,7 @@ func TestAuthInterceptor_PassesDeviceAndProfileIDToHandler(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/mycelium.MediaPipeline/GetCatalog"}
 
 	orig := deviceActiveLookup
-	deviceActiveLookup = func(string) (bool, string) { return true, "" }
+	deviceActiveLookup = func(string) (bool, string, error) { return true, "", nil }
 	t.Cleanup(func() { deviceActiveLookup = orig })
 	deviceActiveCache.Delete("dev-ok")
 
@@ -114,7 +114,7 @@ func TestAuthInterceptor_RejectsUnknownProfile(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/mycelium.MediaPipeline/ListDownloads"}
 
 	orig := deviceActiveLookup
-	deviceActiveLookup = func(string) (bool, string) { return true, "" }
+	deviceActiveLookup = func(string) (bool, string, error) { return true, "", nil }
 	t.Cleanup(func() { deviceActiveLookup = orig })
 	deviceActiveCache.Delete("phone")
 
@@ -176,7 +176,7 @@ func TestAuthStreamInterceptor_PassesDeviceAndProfileIDToHandler(t *testing.T) {
 	info := &grpc.StreamServerInfo{FullMethod: "/mycelium.MediaPipeline/ResolveStream", IsServerStream: true}
 
 	orig := deviceActiveLookup
-	deviceActiveLookup = func(string) (bool, string) { return true, "" }
+	deviceActiveLookup = func(string) (bool, string, error) { return true, "", nil }
 	t.Cleanup(func() { deviceActiveLookup = orig })
 	deviceActiveCache.Delete("dev-stream")
 

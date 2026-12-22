@@ -258,8 +258,12 @@ func authenticate(ctx context.Context, auth *AuthHandler, fullMethod string) (co
 	}
 
 	// A valid signature is not enough: the device must still be paired and not
-	// revoked.
-	if !deviceActive(deviceID, tokGen) {
+	// revoked. A failing check is not a revocation: answer retryable.
+	active, err := deviceActive(deviceID, tokGen)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "device check failed, riprova")
+	}
+	if !active {
 		return nil, status.Error(codes.Unauthenticated, "device revoked or unknown — re-pair from the dashboard")
 	}
 

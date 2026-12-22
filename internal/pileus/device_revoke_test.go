@@ -8,12 +8,12 @@ func TestDeviceActiveCache(t *testing.T) {
 	var calls int
 	var live bool
 	orig := deviceActiveLookup
-	deviceActiveLookup = func(string) (bool, string) { calls++; return live, "" }
+	deviceActiveLookup = func(string) (bool, string, error) { calls++; return live, "", nil }
 	t.Cleanup(func() { deviceActiveLookup = orig })
 	deviceActiveCache.Delete("d1")
 
 	live = true
-	if !deviceActive("d1", "") {
+	if active, _ := deviceActive("d1", ""); !active {
 		t.Fatal("want active")
 	}
 	if calls != 1 {
@@ -30,7 +30,7 @@ func TestDeviceActiveCache(t *testing.T) {
 	// revoke path: forget forces a re-query, now reporting inactive
 	forgetDeviceActive("d1")
 	live = false
-	if deviceActive("d1", "") {
+	if active, _ := deviceActive("d1", ""); active {
 		t.Fatal("want inactive after revoke")
 	}
 	if calls != 2 {
@@ -43,7 +43,7 @@ func TestDeviceActiveCache(t *testing.T) {
 	}
 
 	// empty id is never active and never hits the DB
-	if deviceActive("", "") {
+	if active, _ := deviceActive("", ""); active {
 		t.Fatal("empty id reported active")
 	}
 	if calls != 2 {

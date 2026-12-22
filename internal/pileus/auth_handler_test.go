@@ -168,7 +168,8 @@ func TestDeviceTokenGeneration(t *testing.T) {
 			t.Fatalf("parse: %v", err)
 		}
 		forgetDeviceActive(id)
-		return deviceActive(id, g)
+		active, _ := deviceActive(id, g)
+		return active
 	}
 
 	first := pair()

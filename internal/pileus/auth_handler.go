@@ -330,7 +330,11 @@ func (h *AuthHandler) RefreshToken(ctx context.Context, _ *gen.RefreshTokenReque
 	if err != nil {
 		return nil, err
 	}
-	_, tokGen := deviceActiveLookup(deviceID)
+	_, tokGen, err := deviceActiveLookup(deviceID)
+	if err != nil {
+		log.Printf("[pileus/auth] device active lookup %s: %v", deviceID, err)
+		return nil, status.Error(codes.Internal, "db error")
+	}
 	if tokGen == "" {
 		if tokGen, err = rotateTokenGen(deviceID); err != nil {
 			log.Printf("[pileus/auth] rotate token gen %s: %v", deviceID, err)
@@ -545,14 +549,22 @@ var (
 	deviceActiveCache sync.Map // deviceID -> deviceActiveEntry
 
 	// deviceActiveLookup is the DB check behind deviceActive (a var for tests):
-	// whether deviceID is paired and not revoked, and its token generation.
-	deviceActiveLookup = func(deviceID string) (bool, string) {
+	// whether deviceID is paired and not revoked, and its token generation. A
+	// query error is returned, not reported as "not active": callers must not
+	// treat a sick database as a revocation.
+	deviceActiveLookup = func(deviceID string) (bool, string, error) {
 		var gen string
 		err := managers.DB.QueryRow(
 			`SELECT token_gen FROM pileus_devices WHERE device_id=? AND revoked_at IS NULL`,
 			deviceID,
 		).Scan(&gen)
-		return err == nil, gen
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, "", nil
+		}
+		if err != nil {
+			return false, "", err
+		}
+		return true, gen, nil
 	}
 
 	// deviceSeen records that deviceID made an authenticated call (at most once
@@ -566,18 +578,23 @@ var (
 )
 
 // deviceActive reports whether deviceID is a known, non-revoked device and
-// tokGen (the token's generation) is its current one.
-func deviceActive(deviceID, tokGen string) bool {
+// tokGen (the token's generation) is its current one. A failed DB check is
+// returned as an error and never cached: memoising it would lock a healthy
+// device out for deviceActiveCacheTTL.
+func deviceActive(deviceID, tokGen string) (bool, error) {
 	if deviceID == "" {
-		return false
+		return false, nil
 	}
 	if v, ok := deviceActiveCache.Load(deviceID); ok {
 		if e := v.(deviceActiveEntry); time.Since(e.at) < deviceActiveCacheTTL {
-			return e.active && e.gen == tokGen
+			return e.active && e.gen == tokGen, nil
 		}
 	}
 	epoch := deviceActiveEpoch.Load()
-	active, gen := deviceActiveLookup(deviceID)
+	active, gen, err := deviceActiveLookup(deviceID)
+	if err != nil {
+		return false, err
+	}
 	// A revocation that ran during the lookup must not be undone by caching
 	// what was read before it.
 	if deviceActiveEpoch.Load() == epoch {
@@ -586,7 +603,7 @@ func deviceActive(deviceID, tokGen string) bool {
 	if active {
 		deviceSeen(deviceID)
 	}
-	return active && gen == tokGen
+	return active && gen == tokGen, nil
 }
 
 // deviceActiveEpoch changes on every forget, so a lookup racing it doesn't
