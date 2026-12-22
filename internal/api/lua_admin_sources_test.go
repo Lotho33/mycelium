@@ -130,14 +130,26 @@ func TestPluginSource_InstallAndUpdateFromRelease(t *testing.T) {
 	}
 
 	// Same release: nothing to do.
-	if updated, err := checkPluginSource(context.Background(), id); err != nil || updated {
+	if updated, err := checkPluginSource(context.Background(), id, false); err != nil || updated {
 		t.Fatalf("same release: updated=%v err=%v", updated, err)
+	}
+
+	// Same release, forced: downloaded and installed again (a release
+	// re-published under the same tag).
+	f.assets.Store(map[string][]byte{id + ".zip": pluginZip(t, id, "1.0.1", "1")})
+	if updated, err := checkPluginSource(context.Background(), id, true); err != nil || !updated {
+		t.Fatalf("forced: updated=%v err=%v", updated, err)
+	}
+	for _, mf := range engine.LuaPlugins.GetMeta() {
+		if mf.ID == id && mf.Version != "1.0.1" {
+			t.Fatalf("forced reinstall left version %q", mf.Version)
+		}
 	}
 
 	// A new release: installed.
 	f.tag.Store("v2")
 	f.assets.Store(map[string][]byte{id + ".zip": pluginZip(t, id, "2.0.0", "2")})
-	if updated, err := checkPluginSource(context.Background(), id); err != nil || !updated {
+	if updated, err := checkPluginSource(context.Background(), id, false); err != nil || !updated {
 		t.Fatalf("new release: updated=%v err=%v", updated, err)
 	}
 	if v := loadPluginSources()[id].Version; v != "v2" {
@@ -153,10 +165,27 @@ func TestPluginSource_InstallAndUpdateFromRelease(t *testing.T) {
 		t.Fatalf("installed version = %q, want 2.0.0", installed)
 	}
 
+	// Checking every source: nothing new.
+	rec := httptest.NewRecorder()
+	checkAllPluginSources(rec, httptest.NewRequest("POST", "/admin/lua-plugins/sources/check", nil))
+	var all struct{ Results []sourceCheckResult }
+	if err := json.Unmarshal(rec.Body.Bytes(), &all); err != nil {
+		t.Fatalf("check all: %d %s", rec.Code, rec.Body.String())
+	}
+	var mine *sourceCheckResult
+	for i := range all.Results {
+		if all.Results[i].PluginID == id {
+			mine = &all.Results[i]
+		}
+	}
+	if mine == nil || mine.Updated || mine.Error != "" || mine.Version != "v2" {
+		t.Fatalf("check all: %s", rec.Body.String())
+	}
+
 	// A release that now ships another plugin under the same asset name.
 	f.tag.Store("v3")
 	f.assets.Store(map[string][]byte{id + ".zip": pluginZip(t, "intruder", "9.9.9", "3")})
-	if _, err := checkPluginSource(context.Background(), id); err == nil || !strings.Contains(err.Error(), "intruder") {
+	if _, err := checkPluginSource(context.Background(), id, false); err == nil || !strings.Contains(err.Error(), "intruder") {
 		t.Fatalf("other plugin accepted: %v", err)
 	}
 	if engine.LuaPlugins.Has("intruder") {

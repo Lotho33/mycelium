@@ -412,8 +412,11 @@ func installFromSource(ctx context.Context, p parsedSource, autoUpdate bool) ([]
 }
 
 // checkPluginSource updates pid from its source when something newer is
-// there. It reports whether an update was installed.
-func checkPluginSource(ctx context.Context, pid string) (updated bool, err error) {
+// there. It reports whether an update was installed. force downloads and
+// installs the source's current archive even when it is the version already
+// installed (a release re-published under the same tag, a copy edited by
+// hand on the server).
+func checkPluginSource(ctx context.Context, pid string, force bool) (updated bool, err error) {
 	checkMu.Lock()
 	defer checkMu.Unlock()
 
@@ -421,7 +424,7 @@ func checkPluginSource(ctx context.Context, pid string) (updated bool, err error
 	if !ok {
 		return false, errors.New("questo plugin non ha un'origine")
 	}
-	updated, newVersion, etag, err := runSourceCheck(ctx, pid, src)
+	updated, newVersion, etag, err := runSourceCheck(ctx, pid, src, force)
 	now := time.Now().Unix()
 	_ = updatePluginSource(pid, func(s *pluginSource) bool {
 		if s.Source == "" {
@@ -447,7 +450,7 @@ func checkPluginSource(ctx context.Context, pid string) (updated bool, err error
 	return updated, err
 }
 
-func runSourceCheck(ctx context.Context, pid string, src pluginSource) (updated bool, version, etag string, err error) {
+func runSourceCheck(ctx context.Context, pid string, src pluginSource, force bool) (updated bool, version, etag string, err error) {
 	p, err := parsePluginSource(src.Source)
 	if err != nil {
 		return false, "", "", err
@@ -460,11 +463,11 @@ func runSourceCheck(ctx context.Context, pid string, src pluginSource) (updated 
 	if err != nil {
 		return false, "", "", err
 	}
-	if c.Version != "" && c.Version == src.Version && engine.LuaPlugins.Has(pid) {
+	if !force && c.Version != "" && c.Version == src.Version && engine.LuaPlugins.Has(pid) {
 		return false, "", "", nil
 	}
 	ifNoneMatch := ""
-	if p.URL != "" {
+	if p.URL != "" && !force {
 		ifNoneMatch = src.ETag
 	}
 	dl, err := downloadArchive(ctx, c.URL, ifNoneMatch)
@@ -478,7 +481,7 @@ func runSourceCheck(ctx context.Context, pid string, src pluginSource) (updated 
 	version = c.Version
 	if version == "" {
 		version = dl.SHA256
-		if version == src.Version && engine.LuaPlugins.Has(pid) {
+		if !force && version == src.Version && engine.LuaPlugins.Has(pid) {
 			return false, "", dl.ETag, nil
 		}
 	}
@@ -555,7 +558,7 @@ func runAutoUpdates() {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), pluginDownloadTimeout+time.Minute)
-		updated, err := checkPluginSource(ctx, pid)
+		updated, err := checkPluginSource(ctx, pid, false)
 		cancel()
 		switch {
 		case err != nil:
@@ -666,12 +669,14 @@ func deletePluginSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// POST /admin/lua-plugins/sources/{plugin_id}/check → {updated, source}
+// POST /admin/lua-plugins/sources/{plugin_id}/check[?force=1] → {updated, source}
+// force=1 reinstalls the source's current archive even when its version is
+// the installed one.
 func checkPluginSourceNow(w http.ResponseWriter, r *http.Request) {
 	pid := r.PathValue("plugin_id")
 	ctx, cancel := context.WithTimeout(r.Context(), pluginDownloadTimeout+time.Minute)
 	defer cancel()
-	updated, err := checkPluginSource(ctx, pid)
+	updated, err := checkPluginSource(ctx, pid, r.URL.Query().Get("force") == "1")
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": err.Error()})
 		return
@@ -680,4 +685,46 @@ func checkPluginSourceNow(w http.ResponseWriter, r *http.Request) {
 	src := loadPluginSources()[pid]
 	sourcesMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"updated": updated, "source": src})
+}
+
+// sourceCheckResult is one plugin's outcome in a check of every source.
+type sourceCheckResult struct {
+	PluginID string `json:"plugin_id"`
+	Updated  bool   `json:"updated"`
+	Version  string `json:"version,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// POST /admin/lua-plugins/sources/check → {results: [...]}
+// Checks every plugin that has a source, auto-update on or off, one after
+// the other (checkMu serialises them anyway), sorted by id.
+func checkAllPluginSources(w http.ResponseWriter, r *http.Request) {
+	sourcesMu.Lock()
+	m := loadPluginSources()
+	sourcesMu.Unlock()
+	ids := make([]string, 0, len(m))
+	for pid := range m {
+		ids = append(ids, pid)
+	}
+	sort.Strings(ids)
+	results := make([]sourceCheckResult, 0, len(ids))
+	anyUpdated := false
+	for _, pid := range ids {
+		ctx, cancel := context.WithTimeout(r.Context(), pluginDownloadTimeout+time.Minute)
+		updated, err := checkPluginSource(ctx, pid, false)
+		cancel()
+		res := sourceCheckResult{PluginID: pid, Updated: updated}
+		if err != nil {
+			res.Error = err.Error()
+		}
+		sourcesMu.Lock()
+		res.Version = loadPluginSources()[pid].Version
+		sourcesMu.Unlock()
+		anyUpdated = anyUpdated || updated
+		results = append(results, res)
+	}
+	if anyUpdated {
+		adminEvents.Poke()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }

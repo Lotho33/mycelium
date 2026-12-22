@@ -30,6 +30,7 @@ func RegisterLuaAdminRoutes(mux *http.ServeMux) {
 	// Installs from an address and updates from it (lua_admin_sources.go).
 	mux.HandleFunc("POST /admin/lua-plugins/install-url", auth(installPluginFromURL))
 	mux.HandleFunc("GET /admin/lua-plugins/sources", auth(listPluginSources))
+	mux.HandleFunc("POST /admin/lua-plugins/sources/check", auth(checkAllPluginSources))
 	mux.HandleFunc("POST /admin/lua-plugins/sources/{plugin_id}", auth(setPluginSource))
 	mux.HandleFunc("DELETE /admin/lua-plugins/sources/{plugin_id}", auth(deletePluginSource))
 	mux.HandleFunc("POST /admin/lua-plugins/sources/{plugin_id}/check", auth(checkPluginSourceNow))

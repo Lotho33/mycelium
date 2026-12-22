@@ -813,7 +813,7 @@ function pluginRow(pid, d) {
     const missing = st.key === 'waiting' ? missingLabels(d) : [];
     const detail = missing.length ? t('Manca: {fields}', { fields: missing.join(', ') }) : (d.runtime_status?.detail || '');
     const egress = d.egress && d.egress !== 'direct' ? egressLabel(d.egress) : '';
-    const auto = state.sources[pid]?.auto_update;
+    const src = state.sources[pid];
     return html`<a class="card plugin-row ${st.key === 'stopped' ? 'off' : ''}" href="#/plugins/${encodeURIComponent(pid)}">
         ${pluginAvatar(pid, pluginName(pid, d))}
         <div class="body">
@@ -824,30 +824,79 @@ function pluginRow(pid, d) {
         <div class="meta">
             ${(d.capabilities || []).slice(0, 4).map(c => html`<span class="chip">${capLabel(c)}</span>`)}
             ${egress ? html`<span class="chip">${icon('shield')}${egress}</span>` : ''}
-            ${auto ? html`<span class="chip" title="${t('Aggiornamento automatico')}">${icon('refresh')}${t('Auto')}</span>` : ''}
+            ${originChip(src)}
         </div>
         <span class="pill ${st.cls}">${st.text}</span>
         ${icon('chevron', 'muted chev')}
     </a>`;
 }
 
+// Online = installed from an address (a GitHub repository or a .zip link)
+// and updated from there; local = uploaded as a file.
+function originChip(src) {
+    return src
+        ? html`<span class="chip origin online" title="${src.source}">${icon('globe')}${t('Online')}${src.auto_update ? html` · ${t('auto')}` : ''}</span>`
+        : html`<span class="chip origin" title="${t('Installato da un file .zip')}">${icon('file')}${t('Locale')}</span>`;
+}
+const ORIGIN_KEY = 'mycelium.pluginOrigin';
+function originFilter() {
+    try { return ['online', 'local'].includes(localStorage.getItem(ORIGIN_KEY)) ? localStorage.getItem(ORIGIN_KEY) : 'all'; } catch { return 'all'; }
+}
+function pluginToolbar(entries) {
+    const online = entries.filter(([pid]) => state.sources[pid]).length;
+    if (!online) return { bar: '', keep: () => true };
+    const mixed = online < entries.length;
+    const f = mixed ? originFilter() : 'all';
+    const seg = (key, label, n) => html`<button data-origin="${key}" class="${f === key ? 'on' : ''}">${t(label)}<em>${n}</em></button>`;
+    return {
+        bar: html`<div class="plugin-toolbar">
+            ${mixed ? html`<div class="segmented" role="group" aria-label="${t('Origine')}">${seg('all', 'Tutti', entries.length)}${seg('online', 'Online', online)}${seg('local', 'Locali', entries.length - online)}</div>` : html`<span></span>`}
+            <button class="btn btn-secondary btn-sm" data-action="plugin-check-all" title="${t('Cerca una versione nuova di tutti i plugin installati da un indirizzo')}">${icon('refresh')}${t('Controlla aggiornamenti')}</button>
+        </div>`,
+        keep: pid => f === 'all' || (f === 'online') === !!state.sources[pid],
+    };
+}
+
 function renderPluginList() {
     const host = $('#plugin-list');
     if (!state.plugins) return;
-    const entries = Object.entries(state.plugins).sort((a, b) => pluginName(...a).localeCompare(pluginName(...b)));
+    const all = Object.entries(state.plugins).sort((a, b) => pluginName(...a).localeCompare(pluginName(...b)));
+    const tb = pluginToolbar(all);
+    const entries = all.filter(([pid]) => tb.keep(pid));
     if (!entries.length) {
         mount(host, html`<div class="card empty">${icon('plug')}
             <b>${t('Nessun plugin installato')}</b><span>${tr('I plugin aggiungono cataloghi e sorgenti. Installa il primo da un file <code>.zip</code>.')}</span></div>`);
         return;
     }
-    mount(host, pluginGroups.map(g => {
+    mount(host, [tb.bar, ...pluginGroups.map(g => {
         const rows = entries.filter(([, d]) => g.match(d));
         if (!rows.length) return '';
         return html`<section class="plugin-group" data-group="${g.key}">
             <div class="group-head"><h2>${t(g.title)}</h2><span class="count">${rows.length}</span>${g.hint ? html`<span class="faint small">${t(g.hint)}</span>` : ''}</div>
             <div class="plugin-rows">${rows.map(([pid, d]) => pluginRow(pid, d))}</div>
         </section>`;
-    }));
+    })]);
+}
+$('#plugin-list').addEventListener('click', e => {
+    const b = e.target.closest('[data-origin]');
+    if (!b) return;
+    try { localStorage.setItem(ORIGIN_KEY, b.dataset.origin); } catch { /* only this view */ }
+    renderPluginList();
+});
+
+// Checks every plugin installed from an address, auto-update on or off.
+async function checkAllSources(btn) {
+    if (btn) { btn.disabled = true; mount(btn, html`${icon('refresh')}${t('Controllo in corso…')}`); }
+    const r = await post('/admin/lua-plugins/sources/check');
+    await Promise.all([loadPlugins(), loadSources()]);
+    if (current?.name === 'plugins') renderPluginList();
+    if (!r.ok) { toast(r.error || t('Controllo non riuscito.'), 'err'); return; }
+    const res = r.data?.results || [];
+    const names = list => list.map(x => pluginName(x.plugin_id, state.plugins?.[x.plugin_id])).join(', ');
+    const up = res.filter(x => x.updated), bad = res.filter(x => x.error);
+    if (up.length) toast(t('Aggiornati: {names}.', { names: names(up) }), 'ok');
+    if (bad.length) toast(t('Controllo non riuscito per {names}: apri il plugin, scheda Origine, per il motivo.', { names: names(bad) }), 'warn');
+    if (!up.length && !bad.length) toast(t('I plugin online sono già all\'ultima versione.'), 'info');
 }
 function capLabel(c) {
     const labels = { search: 'Ricerca', browse: 'Sfoglia', catalog: 'Cataloghi', live: 'Dirette', streams: 'Stream', download: 'Download' };
@@ -982,6 +1031,7 @@ function pluginTabs(d) {
 function renderPluginHead() {
     const d = state.plugins?.[pv.id];
     if (!d) return;
+    const src = state.sources[pv.id];
     const st = pluginState(d);
     const run = d.run_state;
     const main = run === 'running'
@@ -993,12 +1043,18 @@ function renderPluginHead() {
         <div class="ph-info">
             <div class="title"><h1>${pluginName(pv.id, d)}</h1><span class="pill ${st.cls}">${st.text}</span></div>
             <span class="faint mono small">${pv.id}${d.version ? ` · v${String(d.version).replace(/^v/, '')}` : ''}</span>
+            <span class="ph-origin small">${src
+                ? html`${originChip(src)} <a class="mono faint" href="${sourceLink(src.source)}" target="_blank" rel="noopener">${src.source}</a>`
+                : html`${originChip(null)} <span class="faint">${t('Installato da un file: si aggiorna solo caricando un nuovo .zip.')}</span>`}</span>
             ${d.description ? html`<p class="muted">${d.description}</p>` : ''}
         </div>
         <div class="actions">
             ${main}
             <button class="icon-btn" data-pa="menu" aria-label="${t('Altre azioni')}" aria-haspopup="menu">${icon('more')}</button>
             <div class="menu" id="plugin-menu" hidden role="menu">
+                ${src ? html`<button data-pa="src-check">${icon('refresh')}${t('Controlla aggiornamenti')}</button>
+                <button data-pa="src-force">${icon('download')}${t('Forza aggiornamento')}</button>
+                <hr>` : ''}
                 <button data-pa="code">${icon('code')}${t('Modifica il codice')}</button>
                 <button data-pa="wipe">${icon('eraser')}${t('Cancella i dati raccolti')}</button>
                 <hr>
@@ -1111,6 +1167,7 @@ function renderPluginPanel(force = false) {
                     <input type="checkbox" class="switch" data-src="auto" ${raw(src.auto_update ? 'checked' : '')}></label>
                 <div class="form-actions start">
                     <button class="btn btn-primary" data-src="check">${icon('refresh')}${t('Controlla ora')}</button>
+                    <button class="btn btn-secondary" data-src="force" title="${t('Scarica e reinstalla l\'ultima versione pubblicata anche se è quella già installata')}">${icon('download')}${t('Forza aggiornamento')}</button>
                     <button class="btn btn-ghost danger-text" data-src="unlink">${t('Scollega')}</button>
                 </div>
             </div>`);
@@ -1226,6 +1283,8 @@ $('section[data-page=plugin]').addEventListener('click', async e => {
         case 'menu': { const m = $('#plugin-menu'); m.hidden = !m.hidden; break; }
         case 'start': case 'stop': case 'restart': pluginLifecycle(b.dataset.pa); break;
         case 'code': closeMenu(); openEditor(pid, name); break;
+        case 'src-check': closeMenu(); checkSourceNow(null); break;
+        case 'src-force': closeMenu(); forceSourceUpdate(null); break;
         case 'wipe':
             closeMenu();
             dangerAction({
@@ -1258,19 +1317,28 @@ $('section[data-page=plugin]').addEventListener('click', async e => {
     }
 });
 
-async function checkSourceNow(btn) {
+async function checkSourceNow(btn, force = false) {
     if (btn) btn.disabled = true;
-    const r = await post(`/admin/lua-plugins/sources/${encodeURIComponent(pv.id)}/check`);
+    const r = await post(`/admin/lua-plugins/sources/${encodeURIComponent(pv.id)}/check${force ? '?force=1' : ''}`);
     if (btn) btn.disabled = false;
     await Promise.all([loadPlugins(), loadSources()]);
     if (current?.name === 'plugin') { renderPluginHead(); renderPluginPanel(true); }
     if (!r.ok) { toast(r.error || t('Controllo non riuscito.'), 'err'); return; }
+    if (force) { toast(t('Reinstallato dall\'ultima versione pubblicata.'), 'ok'); return; }
     toast(r.data?.updated ? t('Aggiornato all\'ultima versione.') : t('È già l\'ultima versione.'), r.data?.updated ? 'ok' : 'info');
+}
+async function forceSourceUpdate(btn) {
+    const name = pluginName(pv.id, state.plugins?.[pv.id]);
+    const ok = await confirmDialog(t('Forzare l\'aggiornamento di {name}?', { name }),
+        t('Scarica di nuovo l\'ultima versione pubblicata e la reinstalla, anche se è quella già installata. Impostazioni e dati restano.'),
+        { confirm: t('Forza aggiornamento') });
+    if (ok) checkSourceNow(btn, true);
 }
 $('section[data-page=plugin]').addEventListener('click', async e => {
     const b = e.target.closest('[data-src]');
     if (!b || b.dataset.src === 'auto') return;
     if (b.dataset.src === 'check') checkSourceNow(b);
+    if (b.dataset.src === 'force') forceSourceUpdate(b);
     if (b.dataset.src === 'unlink') {
         if (!(await confirmDialog(t('Scollegare il plugin dalla sua origine?'), t('Resta installato com\'è, ma non si aggiornerà più da lì.'), { confirm: t('Scollega') }))) return;
         const r = await api(`/admin/lua-plugins/sources/${encodeURIComponent(pv.id)}`, { method: 'DELETE' });
@@ -3177,6 +3245,7 @@ document.addEventListener('click', async e => {
             break;
         case 'tour': document.body.classList.remove('nav-open'); openTour(); break;
         case 'plugin-install': openInstallDialog(); break;
+        case 'plugin-check-all': checkAllSources(b); break;
         case 'profile-create': createProfile(); break;
         case 'pair': pairDevice(); break;
         case 'webapp-update': updateWebApp(); break;
