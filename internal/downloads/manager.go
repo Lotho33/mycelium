@@ -508,7 +508,9 @@ func (m *Manager) cachedOrFreshOptions(ctx context.Context, pluginID, streamID, 
 	m.mu.Lock()
 	c, ok := m.options[owner+"\x00"+pluginID+"\x00"+streamID]
 	m.mu.Unlock()
-	if ok && m.now().Sub(c.at) <= optionsTTL {
+	// A cached Available=true would keep accepting requests after the global
+	// switch was turned off, so the cache is skipped while it is.
+	if ok && enabledGlobally() && m.now().Sub(c.at) <= optionsTTL {
 		return c.opts, nil
 	}
 	return m.Options(ctx, pluginID, streamID, owner)
@@ -962,12 +964,13 @@ func (m *Manager) schedulerLoop(ctx context.Context) {
 }
 
 // dispatch starts due jobs and upgrade checks up to the concurrency limit.
-// Nothing new starts while someone is watching (when that setting is on).
+// Nothing new starts while someone is watching (when that setting is on), and
+// nothing starts at all while downloads are off globally.
 func (m *Manager) dispatch(ctx context.Context) {
 	m.mu.Lock()
 	free := concurrency() - len(m.live)
 	m.mu.Unlock()
-	if free <= 0 || (pauseWhileStreaming() && streamingActive()) {
+	if free <= 0 || !enabledGlobally() || (pauseWhileStreaming() && streamingActive()) {
 		return
 	}
 	now := m.now()
