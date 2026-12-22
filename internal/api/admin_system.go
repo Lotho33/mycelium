@@ -33,6 +33,20 @@ func saveSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Body non valido", http.StatusBadRequest)
 		return
 	}
+	// JSON numbers and booleans decode as float64/bool, but every settings
+	// reader (GetString, and the port/settingNumber helpers built on it) only
+	// understands strings: stored as-is they would be persisted and answered
+	// with 200 while no reader ever sees them, even after a restart. Normalize
+	// the scalars to strings here, so a script sending {"server_port": 9000}
+	// gets what the dashboard's "9000" gets.
+	for k, v := range payload {
+		switch n := v.(type) {
+		case float64:
+			payload[k] = strconv.FormatFloat(n, 'f', -1, 64)
+		case bool:
+			payload[k] = strconv.FormatBool(n)
+		}
+	}
 	_, browserURLChanged := payload[managers.BrowserURLSetting]
 	_, browserKeyChanged := payload[managers.BrowserAPIKeySetting]
 	if browserURLChanged {
