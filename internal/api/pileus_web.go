@@ -50,9 +50,15 @@ func updatePileusWebApp(w http.ResponseWriter, r *http.Request) {
 		Force bool   `json:"force"`
 		Tag   string `json:"tag"`
 	}
-	// The body is optional: no body means the latest release, force=false.
+	// The body is optional: no body means the latest release, force=false. A
+	// body that is not empty valid JSON is an error, not an empty body: read as
+	// empty it would install the latest release and drop force, undoing a
+	// rollback with a 200 and no mention of the failure.
 	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "body non valido"})
+			return
+		}
 	}
 	status, resp := runPileusWebUpdate(body.Force, strings.TrimSpace(body.Tag))
 	writeJSON(w, status, resp)
