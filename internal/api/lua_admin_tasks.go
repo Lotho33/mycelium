@@ -101,7 +101,10 @@ func setLuaPluginState(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "directory plugin non trovata", http.StatusNotFound)
 			return
 		}
-		engine.LuaPlugins.UnloadPlugin(pluginID)
+		// LoadPlugin swaps the old plugin out only once the new one loads, so a
+		// reload that fails leaves the plugin registered: unloading first would
+		// deregister an intact plugins/<id> that the Has() guard above then
+		// refuses to restart.
 		if err := engine.LuaPlugins.LoadPlugin(dir); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{
 				"ok": false, "message": "reload fallito: " + err.Error(),
