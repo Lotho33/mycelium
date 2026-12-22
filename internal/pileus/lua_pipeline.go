@@ -762,9 +762,9 @@ func luaMetaToEpisodeInfo(lm luaMeta) *gen.EpisodeInfo {
 	}
 }
 
-// luaCallLuaMetasPaged is luaCallLuaMetas plus has_more: the plugin's own
-// value from the {items, has_more} form, otherwise "a non-empty page may
-// have more".
+// luaCallLuaMetasPaged is luaCallLuaMetas plus has_more: only the plugin's own
+// value from the {items, has_more} form counts. A plain array is a single
+// page, so has_more stays false and the clients stop asking for the next one.
 func luaCallLuaMetasPaged(ctx context.Context, pluginID, ep string, args map[string]any, profileID string) ([]luaMeta, bool, error) {
 	b, err := engine.LuaPlugins.CallEntrypointJSONCtx(ctx, pluginID, ep, args, profileID)
 	if err != nil {
@@ -774,18 +774,7 @@ func luaCallLuaMetasPaged(ctx context.Context, pluginID, ep string, args map[str
 	if err != nil {
 		return nil, false, err
 	}
-	if !isItemsWrapper(b) {
-		hasMore = len(lms) > 0
-	}
 	return lms, hasMore, nil
-}
-
-// isItemsWrapper reports whether b is the {items: [...]} object form.
-func isItemsWrapper(b json.RawMessage) bool {
-	var w struct {
-		Items json.RawMessage `json:"items"`
-	}
-	return len(b) > 0 && b[0] == '{' && json.Unmarshal(b, &w) == nil && len(w.Items) > 0
 }
 
 // luaMetasFromJSON parses a JSON payload as []luaMeta, from a plain array or

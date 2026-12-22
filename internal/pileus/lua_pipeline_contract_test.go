@@ -85,12 +85,12 @@ func TestLuaPipeline_Contract(t *testing.T) {
 		t.Errorf("plugin error → %v %q; want FailedPrecondition with the plugin's message", st.Code(), st.Message())
 	}
 
-	// The plugin's has_more is believed; plain arrays keep the guess.
+	// The plugin's has_more is believed; a plain array is a single page.
 	if _, more, err := p.GetCatalog(ctx, "c", 1); err != nil || more {
 		t.Errorf("GetCatalog has_more = %v, %v; want false (plugin said so)", more, err)
 	}
-	if resp, err := p.Browse(ctx, "d", 1); err != nil || !resp.HasMore {
-		t.Errorf("Browse(plain array) has_more = %v, %v; want the legacy true", resp.GetHasMore(), err)
+	if resp, err := p.Browse(ctx, "d", 1); err != nil || resp.HasMore {
+		t.Errorf("Browse(plain array) has_more = %v, %v; want false (single page)", resp.GetHasMore(), err)
 	}
 }
 

@@ -443,8 +443,8 @@ to its own origin.
   the rest of the same group first. Without `path`, a flat list of `label`s
   (which stays a full name for clients that ignore `path`).
 - `get_catalog` / `browse`: returning `{items = {...}, has_more = bool}`
-  makes the server pass the plugin's `has_more` through; a plain array falls
-  back to `has_more = #items > 0`.
+  makes the server pass the plugin's `has_more` through; a plain array is a
+  single page (`has_more = false`), so clients stop paging.
 - On an upstream failure return `nil, "msg"`, not an empty list. Empty
   catalog pages are not cached, and a zero count hides a carousel for at
   most 2 minutes, but an error is still the honest answer.
