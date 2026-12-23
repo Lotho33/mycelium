@@ -2,6 +2,7 @@ package api
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -50,21 +51,29 @@ func uploadLuaPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp.Close()
 
-	res, ierr := installPluginZip(tmpPath)
+	res, ierr := installPluginZip(tmpPath, false)
 	if ierr != nil {
 		http.Error(w, ierr.Error(), ierr.status)
 		return
 	}
-	verb := "installato"
-	if res.Update {
-		verb = "aggiornato"
+	msg := "Plugin Lua installato e caricato."
+	switch {
+	case res.Unchanged:
+		msg = "Plugin già installato in questa versione (" + res.Version + "): nessuna modifica."
+	case res.SameVersion:
+		msg = "Plugin aggiornato e caricato, ma con la stessa versione (" + res.Version + ") e file diversi: alza la versione a ogni modifica."
+	case res.Update:
+		msg = "Plugin Lua aggiornato e caricato."
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
-		"ok":      "true",
-		"message": "Plugin Lua " + verb + " e caricato.",
-		"id":      res.ID,
-		"update":  boolToString(res.Update),
+		"ok":           "true",
+		"message":      msg,
+		"id":           res.ID,
+		"version":      res.Version,
+		"update":       boolToString(res.Update),
+		"unchanged":    boolToString(res.Unchanged),
+		"same_version": boolToString(res.SameVersion),
 	})
 }
 
@@ -73,6 +82,12 @@ type installResult struct {
 	ID      string
 	Version string // manifest version
 	Update  bool   // it replaced an installed copy
+	// Unchanged: the same version with the same files was already installed,
+	// so nothing was touched (the plugin was not stopped or reloaded).
+	Unchanged bool
+	// SameVersion: installed over a copy with the same version but different
+	// files — a ZIP rebuilt without bumping the version.
+	SameVersion bool
 }
 
 // installError carries the HTTP status an install failure maps to.
@@ -90,7 +105,11 @@ func installErr(status int, msg string) *installError { return &installError{sta
 // inside one top-level folder (a GitHub source archive). An update keeps the
 // installed copy until the new one loads, and puts it back on failure. Used by
 // the dashboard upload and by installs from a URL.
-func installPluginZip(zipPath string) (installResult, *installError) {
+//
+// The same version with the same files is left alone (Unchanged) unless
+// force: re-uploading what is installed must not stop and reload a plugin
+// that may be serving a playback.
+func installPluginZip(zipPath string, force bool) (installResult, *installError) {
 	pluginsRoot := filepath.Clean(core.AppPath("plugins"))
 	if err := os.MkdirAll(pluginsRoot, 0755); err != nil {
 		return installResult{}, installErr(http.StatusInternalServerError, "errore creazione cartella plugins")
@@ -183,6 +202,17 @@ func installPluginZip(zipPath string) (installResult, *installError) {
 		}
 	}
 
+	sameVersion := false
+	if isUpdate {
+		if installed, err := readLuaManifest(destDir); err == nil && installed.Version == mf.Version {
+			sameVersion = true
+			if !force && sameInstalledFiles(srcDir, destDir) {
+				log.Printf("[lua/upload] %s %s già installato, nessuna modifica", pluginName, mf.Version)
+				return installResult{ID: pluginName, Version: mf.Version, Unchanged: true}, nil
+			}
+		}
+	}
+
 	// The current version is kept until the new one loads: on failure it is
 	// put back and reloaded.
 	var backupDir string
@@ -242,7 +272,58 @@ func installPluginZip(zipPath string) (installResult, *installError) {
 		verb = "aggiornato"
 	}
 	log.Printf("[lua/upload] plugin %s: %s", verb, pluginName)
-	return installResult{ID: pluginName, Version: mf.Version, Update: isUpdate}, nil
+	return installResult{ID: pluginName, Version: mf.Version, Update: isUpdate, SameVersion: sameVersion}, nil
+}
+
+// sameInstalledFiles reports whether the installed plugin in dst already has
+// every file of src (an extracted ZIP) with the same content, and no Lua
+// module that src doesn't have. Runtime files only dst has (caches, state)
+// don't count.
+func sameInstalledFiles(src, dst string) bool {
+	same := true
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		a, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(filepath.Join(dst, rel))
+		if err != nil || !bytes.Equal(a, b) {
+			same = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil || !same {
+		return false
+	}
+	err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".lua") {
+			return nil
+		}
+		rel, err := filepath.Rel(dst, path)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(src, rel)); err != nil {
+			same = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && same
 }
 
 // pluginRootIn is the directory of an extracted archive that holds

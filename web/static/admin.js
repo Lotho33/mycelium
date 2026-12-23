@@ -934,17 +934,28 @@ async function installPlugins(fileList) {
         const fd = new FormData();
         fd.append('plugin_file', file);
         const r = await api('/admin/lua-plugins/upload', { method: 'POST', body: fd });
-        if (r.ok) done.push({ id: r.data?.id, update: r.data?.update === 'true' });
+        if (r.ok) done.push({ id: r.data?.id, version: r.data?.version || '', update: r.data?.update === 'true',
+            unchanged: r.data?.unchanged === 'true', sameVersion: r.data?.same_version === 'true' });
         else failed.push(`${file.name}: ${r.error || t('Installazione non riuscita.')}`);
     }
     installing = false;
     await loadPlugins();
     failed.forEach(msg => toast(msg, 'err'));
-    if (done.length === 1 && !failed.length) {
-        toast(done[0].update ? t('Plugin aggiornato.') : t('Plugin installato.'), 'ok');
-        if (done[0].id) { location.hash = `#/plugins/${encodeURIComponent(done[0].id)}`; return; }
-    } else if (done.length) {
-        toast(t('{n} plugin installati o aggiornati.', { n: done.length }), 'ok');
+    // Summary by outcome: an identical re-upload is not reported as an update.
+    const names = list => list.map(x => pluginName(x.id, state.plugins?.[x.id])).join(', ');
+    const added = done.filter(x => !x.update && !x.unchanged);
+    const updated = done.filter(x => x.update);
+    const same = done.filter(x => x.unchanged);
+    if (added.length) toast(added.length === 1 ? t('Installato: {names}.', { names: names(added) }) : t('Installati: {names}.', { names: names(added) }), 'ok');
+    if (updated.length) toast(updated.length === 1 ? t('Aggiornato: {names}.', { names: names(updated) }) : t('Aggiornati: {names}.', { names: names(updated) }), 'ok');
+    if (same.length) toast(same.length === 1
+        ? t('{names} era già installato in questa versione: nessuna modifica.', { names: names(same) })
+        : t('Già installati in questa versione, nessuna modifica: {names}.', { names: names(same) }), 'info');
+    done.filter(x => x.sameVersion).forEach(x => toast(t('{name}: stessa versione ({v}) ma file diversi. Installato comunque: alza la versione a ogni modifica.',
+        { name: pluginName(x.id, state.plugins?.[x.id]), v: x.version }), 'warn'));
+    if (done.length === 1 && !failed.length && !same.length && done[0].id) {
+        location.hash = `#/plugins/${encodeURIComponent(done[0].id)}`;
+        return;
     }
     if (current?.name === 'plugins') renderPluginList();
     else if (done.length) location.hash = '#/plugins';

@@ -303,3 +303,63 @@ func TestUploadLuaPlugin_FailedUpdateRestoresPreviousVersion(t *testing.T) {
 		t.Fatalf("backup left behind: %v", left)
 	}
 }
+
+// Re-uploading the installed version with the same files leaves the plugin
+// alone (not stopped, not reloaded); the same version with different files
+// is installed, flagged; force reinstalls even identical files.
+func TestUploadLuaPlugin_SameVersion(t *testing.T) {
+	tmp := t.TempDir()
+	oldBase := core.BasePath
+	core.BasePath = tmp
+	t.Cleanup(func() { core.BasePath = oldBase })
+	if err := os.MkdirAll(core.AppPath("plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const id = "sameplug"
+	manifest := "id: " + id + "\nname: T\nversion: \"1.0.0\"\ndirect_egress: true\nentrypoints:\n  probe: probe\n"
+	v1 := buildZipBytes(t, map[string]string{"manifest.yaml": manifest, "init.lua": "function probe() return {v=1} end"})
+	t.Cleanup(func() { engine.LuaPlugins.UnloadPlugin(id) })
+
+	if rec := postLuaPluginZip(t, "a.zip", v1); rec.Code != http.StatusOK {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body.String())
+	}
+	// A runtime file the plugin wrote: it doesn't make the copy "different".
+	installDir := filepath.Join(core.AppPath("plugins"), id)
+	if err := os.WriteFile(filepath.Join(installDir, "x_cache.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(installDir, "init.lua")
+	before, _ := os.Stat(marker)
+
+	rec := postLuaPluginZip(t, "a.zip", v1)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"unchanged":"true"`)) ||
+		!bytes.Contains(rec.Body.Bytes(), []byte(`"update":"false"`)) {
+		t.Fatalf("same files: %d %s", rec.Code, rec.Body.String())
+	}
+	if after, _ := os.Stat(marker); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("identical upload rewrote the installed files")
+	}
+	if !engine.LuaPlugins.Has(id) {
+		t.Fatal("plugin no longer loaded")
+	}
+
+	v1b := buildZipBytes(t, map[string]string{"manifest.yaml": manifest, "init.lua": "function probe() return {v=9} end"})
+	rec = postLuaPluginZip(t, "a.zip", v1b)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"same_version":"true"`)) ||
+		!bytes.Contains(rec.Body.Bytes(), []byte(`"update":"true"`)) {
+		t.Fatalf("same version, other files: %d %s", rec.Code, rec.Body.String())
+	}
+	if b, _ := os.ReadFile(marker); !bytes.Contains(b, []byte("v=9")) {
+		t.Error("same version with different files was not installed")
+	}
+
+	// Forced (an online plugin's "force update"): identical files reinstalled.
+	path := filepath.Join(tmp, "f.zip")
+	if err := os.WriteFile(path, v1b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, ierr := installPluginZip(path, true)
+	if ierr != nil || res.Unchanged || !res.Update {
+		t.Fatalf("forced: %+v %v", res, ierr)
+	}
+}
