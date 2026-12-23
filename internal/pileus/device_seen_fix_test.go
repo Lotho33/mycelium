@@ -22,7 +22,7 @@ func TestDeviceActiveDoesNotWriteLastSeenOnTheRPCPath(t *testing.T) {
 
 	const id = "dev-seen-sync"
 	origLookup := deviceActiveLookup
-	deviceActiveLookup = func(string) (bool, string) { return true, "" }
+	deviceActiveLookup = func(string) (bool, string, error) { return true, "", nil }
 	deviceActiveCache.Delete(id)
 
 	release := make(chan struct{})
@@ -44,7 +44,10 @@ func TestDeviceActiveDoesNotWriteLastSeenOnTheRPCPath(t *testing.T) {
 	})
 
 	done := make(chan bool, 1)
-	go func() { done <- deviceActive(id, "") }()
+	go func() {
+		ok, _ := deviceActive(id, "")
+		done <- ok
+	}()
 
 	select {
 	case active := <-done:
@@ -77,9 +80,9 @@ func TestDeviceActiveBurstWritesLastSeenOnce(t *testing.T) {
 	// Every lookup drops the cached entry, the way a concurrent re-pairing or
 	// revocation does (upsertDevice/RevokeDevice call forgetDeviceActive): the
 	// whole burst misses the cache instead of the first RPC repopulating it.
-	deviceActiveLookup = func(string) (bool, string) {
+	deviceActiveLookup = func(string) (bool, string, error) {
 		forgetDeviceActive(id)
-		return true, ""
+		return true, "", nil
 	}
 	deviceActiveCache.Delete(id)
 
@@ -112,7 +115,7 @@ func TestDeviceActiveBurstWritesLastSeenOnce(t *testing.T) {
 			defer wg.Done()
 			arrived <- struct{}{}
 			<-start
-			if !deviceActive(id, "") {
+			if ok, _ := deviceActive(id, ""); !ok {
 				t.Errorf("deviceActive(%q) = false, want true", id)
 			}
 		}()
