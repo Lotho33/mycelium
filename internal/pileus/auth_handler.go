@@ -568,14 +568,36 @@ var (
 	}
 
 	// deviceSeen records that deviceID made an authenticated call (at most once
-	// per deviceActiveCacheTTL). A var for tests.
-	deviceSeen = func(deviceID string) {
-		if managers.DB == nil {
-			return
-		}
-		_, _ = managers.DB.Exec(`UPDATE pileus_devices SET last_seen_at=CURRENT_TIMESTAMP WHERE device_id=?`, deviceID)
+	// per deviceActiveCacheTTL). db is the manager markDeviceSeen captured on
+	// the RPC path, since the UPDATE itself runs off it. A var for tests.
+	deviceSeen = func(db *managers.DBManager, deviceID string) {
+		_, _ = db.Exec(`UPDATE pileus_devices SET last_seen_at=CURRENT_TIMESTAMP WHERE device_id=?`, deviceID)
 	}
+
+	// deviceSeenRunning holds the devices whose last_seen_at UPDATE is in
+	// flight, so a burst of RPCs missing the same cache entry writes once
+	// instead of once per RPC.
+	deviceSeenRunning sync.Map // deviceID -> struct{}
 )
+
+// markDeviceSeen schedules the last_seen_at UPDATE off the RPC path. SQLite
+// admits a single writer even in WAL, so running it here would turn every
+// read-only RPC into a writer: with UpsertProgress, a backup or an import
+// busy it would wait out busy_timeout (5 s in the DSN) before the handler is
+// ever reached.
+func markDeviceSeen(deviceID string) {
+	db := managers.DB
+	if db == nil {
+		return
+	}
+	if _, running := deviceSeenRunning.LoadOrStore(deviceID, struct{}{}); running {
+		return
+	}
+	core.SafeGo("pileus/device-seen", func() {
+		defer deviceSeenRunning.Delete(deviceID)
+		deviceSeen(db, deviceID)
+	})
+}
 
 // deviceActive reports whether deviceID is a known, non-revoked device and
 // tokGen (the token's generation) is its current one. A failed DB check is
@@ -601,7 +623,7 @@ func deviceActive(deviceID, tokGen string) (bool, error) {
 		deviceActiveCache.Store(deviceID, deviceActiveEntry{active: active, gen: gen, at: time.Now()})
 	}
 	if active {
-		deviceSeen(deviceID)
+		markDeviceSeen(deviceID)
 	}
 	return active && gen == tokGen, nil
 }
