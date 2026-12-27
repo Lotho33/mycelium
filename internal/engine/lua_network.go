@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -138,8 +137,15 @@ func (opts SDKOpts) doSDKHTTP(scope *callScope, r sdkRequest, maxBody int64) sdk
 		return sdkResponse{err: err.Error()}
 	}
 	defer resp.Body.Close()
-	var buf bytes.Buffer
-	n, err := io.Copy(&buf, io.LimitReader(resp.Body, maxBody+1))
+	// A strings.Builder sized on Content-Length holds the body in one
+	// allocation, and String() hands it to the plugin without copying it; an
+	// unsized bytes.Buffer would double its way up to the body and then copy
+	// the whole thing once more.
+	var sb strings.Builder
+	if resp.ContentLength > 0 && resp.ContentLength <= maxBody {
+		sb.Grow(int(resp.ContentLength))
+	}
+	n, err := io.Copy(&sb, io.LimitReader(resp.Body, maxBody+1))
 	out := sdkResponse{status: resp.StatusCode, headers: resp.Header}
 	switch {
 	case err != nil:
@@ -148,7 +154,7 @@ func (opts SDKOpts) doSDKHTTP(scope *callScope, r sdkRequest, maxBody int64) sdk
 	case n > maxBody:
 		out.err = fmt.Sprintf("response too large (over %d bytes)", maxBody)
 	default:
-		out.body = buf.String()
+		out.body = sb.String()
 	}
 	return out
 }

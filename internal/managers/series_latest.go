@@ -3,6 +3,7 @@ package managers
 import (
 	"database/sql"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -114,6 +115,60 @@ func (m *DBManager) AllSeriesLatest() (map[[2]string]SeriesLatest, error) {
 		}
 		s.Card, s.HasCard = card, card != nil
 		out[[2]string{s.PluginID, s.SeriesID}] = s
+	}
+	return out, rows.Err()
+}
+
+// SeriesLatestSince returns the latest-episode rows found at or after since,
+// keyed by plugin and series id, without their cards: badging a list needs the
+// episode numbers and the time only, and the card column holds a marshalled
+// CatalogItem (~2 KB) per series.
+func (m *DBManager) SeriesLatestSince(since int64) (map[[2]string]SeriesLatest, error) {
+	rows, err := m.db.Query(`SELECT plugin_id, series_id, season_number, episode_number,
+		air_date, found_at FROM series_latest WHERE found_at >= ?`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[[2]string]SeriesLatest{}
+	for rows.Next() {
+		var s SeriesLatest
+		if err := rows.Scan(&s.PluginID, &s.SeriesID, &s.Season, &s.Episode, &s.AirDate, &s.FoundAt); err != nil {
+			return nil, err
+		}
+		out[[2]string{s.PluginID, s.SeriesID}] = s
+	}
+	return out, rows.Err()
+}
+
+// SeriesLatestCards returns the stored card of each of these series, keyed by
+// plugin and series id: empty when the row has no card, absent when the row
+// does not exist. A card is a marshalled CatalogItem (~2 KB), so a caller that
+// only knows a few keys asks for those instead of reading the whole column.
+func (m *DBManager) SeriesLatestCards(keys [][2]string) (map[[2]string][]byte, error) {
+	out := map[[2]string][]byte{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, 2*len(keys))
+	pairs := make([]string, len(keys))
+	for i, k := range keys {
+		args = append(args, k[0], k[1])
+		pairs[i] = "(?,?)"
+	}
+	rows, err := m.db.Query(`SELECT plugin_id, series_id, card FROM series_latest
+		WHERE (plugin_id, series_id) IN (`+strings.Join(pairs, ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k [2]string
+		var card []byte
+		if err := rows.Scan(&k[0], &k[1], &card); err != nil {
+			return nil, err
+		}
+		out[k] = card
 	}
 	return out, rows.Err()
 }

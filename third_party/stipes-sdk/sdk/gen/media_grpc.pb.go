@@ -225,6 +225,11 @@ const (
 	MediaPipeline_WarmStream_FullMethodName          = "/mycelium.MediaPipeline/WarmStream"
 	MediaPipeline_GetMyList_FullMethodName           = "/mycelium.MediaPipeline/GetMyList"
 	MediaPipeline_SetMyListItem_FullMethodName       = "/mycelium.MediaPipeline/SetMyListItem"
+	MediaPipeline_GetPlaylists_FullMethodName        = "/mycelium.MediaPipeline/GetPlaylists"
+	MediaPipeline_GetPlaylist_FullMethodName         = "/mycelium.MediaPipeline/GetPlaylist"
+	MediaPipeline_SavePlaylist_FullMethodName        = "/mycelium.MediaPipeline/SavePlaylist"
+	MediaPipeline_AddToPlaylist_FullMethodName       = "/mycelium.MediaPipeline/AddToPlaylist"
+	MediaPipeline_DeletePlaylist_FullMethodName      = "/mycelium.MediaPipeline/DeletePlaylist"
 	MediaPipeline_GetNewEpisodes_FullMethodName      = "/mycelium.MediaPipeline/GetNewEpisodes"
 	MediaPipeline_GetCalendar_FullMethodName         = "/mycelium.MediaPipeline/GetCalendar"
 	MediaPipeline_PollRemote_FullMethodName          = "/mycelium.MediaPipeline/PollRemote"
@@ -262,6 +267,11 @@ type MediaPipelineClient interface {
 	WarmStream(ctx context.Context, in *WarmStreamRequest, opts ...grpc.CallOption) (*WarmStreamResponse, error)
 	GetMyList(ctx context.Context, in *MyListRequest, opts ...grpc.CallOption) (*MyListResponse, error)
 	SetMyListItem(ctx context.Context, in *SetMyListItemRequest, opts ...grpc.CallOption) (*SetMyListItemResponse, error)
+	GetPlaylists(ctx context.Context, in *PlaylistsRequest, opts ...grpc.CallOption) (*PlaylistsResponse, error)
+	GetPlaylist(ctx context.Context, in *PlaylistRequest, opts ...grpc.CallOption) (*Playlist, error)
+	SavePlaylist(ctx context.Context, in *SavePlaylistRequest, opts ...grpc.CallOption) (*Playlist, error)
+	AddToPlaylist(ctx context.Context, in *AddToPlaylistRequest, opts ...grpc.CallOption) (*AddToPlaylistResponse, error)
+	DeletePlaylist(ctx context.Context, in *DeletePlaylistRequest, opts ...grpc.CallOption) (*DeletePlaylistResponse, error)
 	GetNewEpisodes(ctx context.Context, in *NewEpisodesRequest, opts ...grpc.CallOption) (*NewEpisodesResponse, error)
 	GetCalendar(ctx context.Context, in *CalendarRequest, opts ...grpc.CallOption) (*CalendarResponse, error)
 	// Remote control (see RemotePlayerState).
@@ -511,6 +521,56 @@ func (c *mediaPipelineClient) SetMyListItem(ctx context.Context, in *SetMyListIt
 	return out, nil
 }
 
+func (c *mediaPipelineClient) GetPlaylists(ctx context.Context, in *PlaylistsRequest, opts ...grpc.CallOption) (*PlaylistsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlaylistsResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_GetPlaylists_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) GetPlaylist(ctx context.Context, in *PlaylistRequest, opts ...grpc.CallOption) (*Playlist, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Playlist)
+	err := c.cc.Invoke(ctx, MediaPipeline_GetPlaylist_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) SavePlaylist(ctx context.Context, in *SavePlaylistRequest, opts ...grpc.CallOption) (*Playlist, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Playlist)
+	err := c.cc.Invoke(ctx, MediaPipeline_SavePlaylist_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) AddToPlaylist(ctx context.Context, in *AddToPlaylistRequest, opts ...grpc.CallOption) (*AddToPlaylistResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddToPlaylistResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_AddToPlaylist_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaPipelineClient) DeletePlaylist(ctx context.Context, in *DeletePlaylistRequest, opts ...grpc.CallOption) (*DeletePlaylistResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeletePlaylistResponse)
+	err := c.cc.Invoke(ctx, MediaPipeline_DeletePlaylist_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *mediaPipelineClient) GetNewEpisodes(ctx context.Context, in *NewEpisodesRequest, opts ...grpc.CallOption) (*NewEpisodesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(NewEpisodesResponse)
@@ -627,6 +687,11 @@ type MediaPipelineServer interface {
 	WarmStream(context.Context, *WarmStreamRequest) (*WarmStreamResponse, error)
 	GetMyList(context.Context, *MyListRequest) (*MyListResponse, error)
 	SetMyListItem(context.Context, *SetMyListItemRequest) (*SetMyListItemResponse, error)
+	GetPlaylists(context.Context, *PlaylistsRequest) (*PlaylistsResponse, error)
+	GetPlaylist(context.Context, *PlaylistRequest) (*Playlist, error)
+	SavePlaylist(context.Context, *SavePlaylistRequest) (*Playlist, error)
+	AddToPlaylist(context.Context, *AddToPlaylistRequest) (*AddToPlaylistResponse, error)
+	DeletePlaylist(context.Context, *DeletePlaylistRequest) (*DeletePlaylistResponse, error)
 	GetNewEpisodes(context.Context, *NewEpisodesRequest) (*NewEpisodesResponse, error)
 	GetCalendar(context.Context, *CalendarRequest) (*CalendarResponse, error)
 	// Remote control (see RemotePlayerState).
@@ -712,6 +777,21 @@ func (UnimplementedMediaPipelineServer) GetMyList(context.Context, *MyListReques
 }
 func (UnimplementedMediaPipelineServer) SetMyListItem(context.Context, *SetMyListItemRequest) (*SetMyListItemResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetMyListItem not implemented")
+}
+func (UnimplementedMediaPipelineServer) GetPlaylists(context.Context, *PlaylistsRequest) (*PlaylistsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPlaylists not implemented")
+}
+func (UnimplementedMediaPipelineServer) GetPlaylist(context.Context, *PlaylistRequest) (*Playlist, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPlaylist not implemented")
+}
+func (UnimplementedMediaPipelineServer) SavePlaylist(context.Context, *SavePlaylistRequest) (*Playlist, error) {
+	return nil, status.Error(codes.Unimplemented, "method SavePlaylist not implemented")
+}
+func (UnimplementedMediaPipelineServer) AddToPlaylist(context.Context, *AddToPlaylistRequest) (*AddToPlaylistResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddToPlaylist not implemented")
+}
+func (UnimplementedMediaPipelineServer) DeletePlaylist(context.Context, *DeletePlaylistRequest) (*DeletePlaylistResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePlaylist not implemented")
 }
 func (UnimplementedMediaPipelineServer) GetNewEpisodes(context.Context, *NewEpisodesRequest) (*NewEpisodesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNewEpisodes not implemented")
@@ -1150,6 +1230,96 @@ func _MediaPipeline_SetMyListItem_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MediaPipeline_GetPlaylists_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlaylistsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).GetPlaylists(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_GetPlaylists_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).GetPlaylists(ctx, req.(*PlaylistsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_GetPlaylist_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlaylistRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).GetPlaylist(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_GetPlaylist_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).GetPlaylist(ctx, req.(*PlaylistRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_SavePlaylist_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SavePlaylistRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).SavePlaylist(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_SavePlaylist_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).SavePlaylist(ctx, req.(*SavePlaylistRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_AddToPlaylist_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddToPlaylistRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).AddToPlaylist(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_AddToPlaylist_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).AddToPlaylist(ctx, req.(*AddToPlaylistRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaPipeline_DeletePlaylist_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePlaylistRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaPipelineServer).DeletePlaylist(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaPipeline_DeletePlaylist_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaPipelineServer).DeletePlaylist(ctx, req.(*DeletePlaylistRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MediaPipeline_GetNewEpisodes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(NewEpisodesRequest)
 	if err := dec(in); err != nil {
@@ -1402,6 +1572,26 @@ var MediaPipeline_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetMyListItem",
 			Handler:    _MediaPipeline_SetMyListItem_Handler,
+		},
+		{
+			MethodName: "GetPlaylists",
+			Handler:    _MediaPipeline_GetPlaylists_Handler,
+		},
+		{
+			MethodName: "GetPlaylist",
+			Handler:    _MediaPipeline_GetPlaylist_Handler,
+		},
+		{
+			MethodName: "SavePlaylist",
+			Handler:    _MediaPipeline_SavePlaylist_Handler,
+		},
+		{
+			MethodName: "AddToPlaylist",
+			Handler:    _MediaPipeline_AddToPlaylist_Handler,
+		},
+		{
+			MethodName: "DeletePlaylist",
+			Handler:    _MediaPipeline_DeletePlaylist_Handler,
 		},
 		{
 			MethodName: "GetNewEpisodes",

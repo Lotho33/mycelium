@@ -12,6 +12,7 @@ import (
 
 	"mycelium/internal/core"
 	"mycelium/internal/managers"
+	"mycelium/internal/pileus"
 )
 
 func signedPlaylistURL(upstreamURL, extra string) string {
@@ -294,16 +295,16 @@ func TestProxySegment_RelaysSubtitlesAndAudio(t *testing.T) {
 func TestSessionProfile_PlaybackAndDownloadOwners(t *testing.T) {
 	managers.Sessions.Register("tok-play-"+t.Name(), &managers.StreamSession{ProfileID: "p1", DeviceID: "d1"})
 	managers.ProxyOwners.Register("dl-"+t.Name(), "p2")
-	if got := sessionProfile("tok-play-" + t.Name()); got != "p1" {
+	if got := sessionViewer("tok-play-" + t.Name()).ProfileID; got != "p1" {
 		t.Fatalf("playback uid → %q", got)
 	}
-	if got := sessionProfile("dl-" + t.Name()); got != "p2" {
+	if got := sessionViewer("dl-" + t.Name()).ProfileID; got != "p2" {
 		t.Fatalf("download uid → %q", got)
 	}
 	if _, ok := managers.Sessions.Get("dl-" + t.Name()); ok {
 		t.Fatal("download uid must not be a playback session")
 	}
-	if sessionProfile("unknown") != "" || sessionProfile("") != "" {
+	if sessionViewer("unknown") != (pileus.Viewer{}) || sessionViewer("") != (pileus.Viewer{}) {
 		t.Fatal("unknown uid must map to no profile")
 	}
 }

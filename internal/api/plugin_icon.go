@@ -36,9 +36,10 @@ func pluginIcon(w http.ResponseWriter, r *http.Request) {
 	case ".png":
 		w.Header().Set("Content-Type", "image/png")
 	}
-	// Icons rarely change; a plugin update writes a new file (fresh mtime) and
-	// http.ServeFile's Last-Modified / ETag handling lets the client revalidate.
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	// Kept, but checked every time (304 when unchanged): with a max-age the
+	// dashboard went on showing the old icon after a plugin update, even on a
+	// forced reload, which doesn't reach images asked for by the page's script.
+	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	http.ServeFile(w, r, path)
 }

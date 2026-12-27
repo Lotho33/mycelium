@@ -38,10 +38,34 @@ func ListProfilesAdmin() ([]AdminProfileInfo, error) {
 		return nil, err
 	}
 	rows.Close()
-	for i := range out {
-		t, err := listTrustedDevices(out[i].ProfileID)
-		if err != nil {
+	// Every profile's trusted devices in one query, grouped here: the dashboard
+	// renders this list every SSE tick, so a query per profile scaled with the
+	// number of profiles.
+	trustRows, err := managers.DB.Query(
+		`SELECT t.profile_id, t.device_id, COALESCE(d.label,''), COALESCE(strftime('%s',t.created_at),'0')
+		 FROM pileus_profile_trust t LEFT JOIN pileus_devices d ON d.device_id=t.device_id
+		 ORDER BY t.created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer trustRows.Close()
+	byProfile := map[string][]TrustedDeviceInfo{}
+	for trustRows.Next() {
+		var profileID string
+		var t TrustedDeviceInfo
+		if err := trustRows.Scan(&profileID, &t.DeviceID, &t.Label, &t.CreatedAt); err != nil {
 			return nil, err
+		}
+		byProfile[profileID] = append(byProfile[profileID], t)
+	}
+	if err := trustRows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		// Same JSON as before: an empty list, never null.
+		t := byProfile[out[i].ProfileID]
+		if t == nil {
+			t = []TrustedDeviceInfo{}
 		}
 		out[i].TrustedDevices = t
 	}
@@ -67,8 +91,8 @@ func UpdateProfileAdmin(profileID, name, avatarURL string) error {
 	return updateProfile(profileID, name, avatarURL)
 }
 
-// DeleteProfileAdmin removes a profile. Its watch-history rows are left as
-// they are.
+// DeleteProfileAdmin removes a profile, its watch history included (the rows
+// are keyed on the profile id).
 func DeleteProfileAdmin(profileID string) error {
 	return deleteProfile(profileID)
 }

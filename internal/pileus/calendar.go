@@ -342,16 +342,26 @@ func (h *MediaHandler) GetCalendar(ctx context.Context, req *gen.CalendarRequest
 			resp.Entries = append(resp.Entries, c)
 		}
 	}
-	sort.SliceStable(resp.Entries, func(i, j int) bool {
-		a, b := resp.Entries[i], resp.Entries[j]
-		if a.ReleaseAt != b.ReleaseAt {
-			ta, _ := time.Parse(time.RFC3339, a.ReleaseAt)
-			tb, _ := time.Parse(time.RFC3339, b.ReleaseAt)
-			if !ta.Equal(tb) {
-				return ta.Before(tb)
-			}
+	// The release time is parsed once per entry here: the comparator runs
+	// O(N log N) times and parsing both strings inside it dominated the call.
+	type keyed struct {
+		e  *gen.CalendarEntry
+		at time.Time
+	}
+	sorted := make([]keyed, len(resp.Entries))
+	for i, e := range resp.Entries {
+		sorted[i].e = e
+		sorted[i].at, _ = time.Parse(time.RFC3339, e.ReleaseAt)
+	}
+	sort.SliceStable(sorted, func(i, j int) bool {
+		a, b := sorted[i], sorted[j]
+		if !a.at.Equal(b.at) {
+			return a.at.Before(b.at)
 		}
-		return a.AllDay && !b.AllDay // a timed release after the day's undated ones
+		return a.e.AllDay && !b.e.AllDay // a timed release after the day's undated ones
 	})
+	for i := range sorted {
+		resp.Entries[i] = sorted[i].e
+	}
 	return resp, nil
 }

@@ -32,7 +32,7 @@ const (
 
 // luaIndex is one published index. Immutable once published.
 type luaIndex struct {
-	vals    [][]byte           // JSON of each record
+	vals    []string           // JSON of each record
 	keys    map[string][]int32 // key → record positions, in insertion order
 	bytes   int64              // estimated Go memory
 	builtAt time.Time
@@ -114,8 +114,10 @@ const (
 
 // indexBuilder accumulates records until publish. Identical values are
 // stored once (id-mapping indexes repeat the same small record a lot).
+// vals and the dedupe keys are the same strings, so the build keeps one
+// copy of each record.
 type indexBuilder struct {
-	vals   [][]byte
+	vals   []string
 	keys   map[string][]int32
 	dedupe map[string]int32
 	bytes  int64
@@ -133,18 +135,18 @@ func checkIndexBuilder(L *lua.LState) *indexBuilder {
 	return b
 }
 
-func (b *indexBuilder) add(val []byte, keys []string) error {
+func (b *indexBuilder) add(val string, keys []string) error {
 	if b.done {
 		return fmt.Errorf("index builder already published")
 	}
-	pos, ok := b.dedupe[string(val)]
+	pos, ok := b.dedupe[val]
 	if !ok {
 		if len(b.vals) >= maxIndexRecords {
 			return fmt.Errorf("index: too many records (max %d)", maxIndexRecords)
 		}
 		pos = int32(len(b.vals))
 		b.vals = append(b.vals, val)
-		b.dedupe[string(val)] = pos
+		b.dedupe[val] = pos
 		b.bytes += int64(len(val)) + ixValCost
 	}
 	for _, k := range keys {
@@ -176,9 +178,9 @@ func indexKey(v lua.LValue) (string, bool) {
 }
 
 // decodeIndexValue turns a stored record back into a fresh Lua value.
-func decodeIndexValue(L *lua.LState, raw []byte) lua.LValue {
+func decodeIndexValue(L *lua.LState, raw string) lua.LValue {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return lua.LNil
 	}
 	return goToLua(L, v)
@@ -210,7 +212,7 @@ func buildIndexModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 		if len(keys) == 0 {
 			return 0
 		}
-		if err := b.add(val, keys); err != nil {
+		if err := b.add(string(val), keys); err != nil {
 			L.RaiseError("%v", err)
 		}
 		return 0

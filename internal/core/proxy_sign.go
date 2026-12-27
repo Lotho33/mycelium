@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"hash"
 	"net/url"
 	"path"
 	"strconv"
@@ -94,6 +95,62 @@ func AppendProxySig(rawURL string) string {
 		sep = "&"
 	}
 	return rawURL + sep + "exp=" + exp + "&sig=" + signProxy(path.Base(u.Path), q)
+}
+
+// ProxySigner mints the signatures of the /proxy URLs one playlist hands out.
+// Those URLs share every param but their own data (and, for a master's
+// variants, the index the signature ignores), so the signed params are read
+// once from the query text they carry and the HMAC is reused, instead of each
+// line paying for a parse of its URL and a fresh HMAC. One per playlist
+// rewrite: the reused HMAC makes it unsafe for concurrent use.
+type ProxySigner struct {
+	mac  hash.Hash
+	exp  string
+	tail string // the signed params after endpoint, exp and data, one per line
+}
+
+// NewProxySigner reads the signed params from staticQuery: the query text the
+// URLs to be signed carry after their data param ("origin=…&cookies=…&uid=…"),
+// read exactly the way VerifyProxyURL reads them from a request.
+func NewProxySigner(staticQuery string) *ProxySigner {
+	// The leading "?" makes a '#' end the query, as it does in a full URL.
+	u, err := url.Parse("?" + staticQuery)
+	if err != nil {
+		u = &url.URL{}
+	}
+	q := u.Query()
+	var s strings.Builder
+	s.Grow(96)
+	for _, k := range []string{"origin", "cookies", "xhdr", "vpn", "egr", "sid", "uid"} {
+		s.WriteByte('\n')
+		s.WriteString(q.Get(k))
+	}
+	// xsub (external subtitle tracks) only when present, as in proxySigInput.
+	if x := q.Get("xsub"); x != "" {
+		s.WriteString("\nxsub=")
+		s.WriteString(x)
+	}
+	return &ProxySigner{
+		mac:  hmac.New(sha256.New, proxySignKey),
+		exp:  strconv.FormatInt(time.Now().Add(ProxyURLTTL).Unix(), 10),
+		tail: s.String(),
+	}
+}
+
+// Sign returns the "&exp=…&sig=…" pair a rewritten URL of this playlist ends
+// with: endpoint and data are the params that differ from line to line.
+func (s *ProxySigner) Sign(endpoint, data string) string {
+	var in strings.Builder
+	in.Grow(len(endpoint) + len(data) + len(s.tail) + 32)
+	in.WriteString(endpoint)
+	in.WriteByte('\n')
+	in.WriteString(s.exp)
+	in.WriteByte('\n')
+	in.WriteString(data)
+	in.WriteString(s.tail)
+	s.mac.Reset()
+	s.mac.Write([]byte(in.String()))
+	return "&exp=" + s.exp + "&sig=" + hex.EncodeToString(s.mac.Sum(nil))
 }
 
 // VerifyProxyURL reports whether q carries a valid, unexpired `sig` for its

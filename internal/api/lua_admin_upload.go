@@ -51,7 +51,7 @@ func uploadLuaPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp.Close()
 
-	res, ierr := installPluginZip(tmpPath, false)
+	res, ierr := installPluginZip(tmpPath, false, "")
 	if ierr != nil {
 		http.Error(w, ierr.Error(), ierr.status)
 		return
@@ -106,10 +106,17 @@ func installErr(status int, msg string) *installError { return &installError{sta
 // installed copy until the new one loads, and puts it back on failure. Used by
 // the dashboard upload and by installs from a URL.
 //
+// expectedID, when not empty, is the plugin id the archive must declare: an
+// archive whose extracted manifest names another id is refused before anything
+// is installed. It is checked on the manifest extraction left in stagingDir,
+// not on a manifest read from the archive beforehand — an archive can carry
+// more than one manifest.yaml and the extracted one is not necessarily the
+// one a pre-read looks at.
+//
 // The same version with the same files is left alone (Unchanged) unless
 // force: re-uploading what is installed must not stop and reload a plugin
 // that may be serving a playback.
-func installPluginZip(zipPath string, force bool) (installResult, *installError) {
+func installPluginZip(zipPath string, force bool, expectedID string) (installResult, *installError) {
 	pluginsRoot := filepath.Clean(core.AppPath("plugins"))
 	if err := os.MkdirAll(pluginsRoot, 0755); err != nil {
 		return installResult{}, installErr(http.StatusInternalServerError, "errore creazione cartella plugins")
@@ -161,6 +168,10 @@ func installPluginZip(zipPath string, force bool) (installResult, *installError)
 	mf, err := readLuaManifest(srcDir)
 	if err != nil {
 		return installResult{}, installErr(http.StatusBadRequest, "manifest.yaml non valido: "+err.Error())
+	}
+	if expectedID != "" && mf.ID != expectedID {
+		return installResult{}, installErr(http.StatusBadRequest,
+			fmt.Sprintf("l'archivio contiene il plugin %q, non %q: installazione annullata", mf.ID, expectedID))
 	}
 	if err := engine.CheckMinCore(mf); err != nil {
 		return installResult{}, installErr(http.StatusBadRequest, err.Error())

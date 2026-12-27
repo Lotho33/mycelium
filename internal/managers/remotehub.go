@@ -62,7 +62,6 @@ type remoteTarget struct {
 	grants    map[string]remoteGrant // phone device id → grant
 	asks      map[string]remoteAsk   // phone device id → request
 	lastSeen  time.Time
-	seq       int64
 	queue     []remoteQueued
 	state     *gen.RemotePlayerState
 	version   int64
@@ -81,6 +80,11 @@ type remoteHub struct {
 	now     func() time.Time
 	targets map[string]*remoteTarget
 	senders map[string]*remoteSender
+	// seqs is the command counter per TV. It lives here, not on the target:
+	// a target gc or Forget drops is rebuilt from scratch, and numbering its
+	// commands from 1 again would make pending() drop them as already handled
+	// by a TV that kept its cursor.
+	seqs map[string]int64
 }
 
 // RemoteHub is the process-wide hub.
@@ -91,6 +95,7 @@ func newRemoteHub(now func() time.Time) *remoteHub {
 		now:     now,
 		targets: make(map[string]*remoteTarget),
 		senders: make(map[string]*remoteSender),
+		seqs:    make(map[string]int64),
 	}
 }
 
@@ -206,7 +211,7 @@ func (h *remoteHub) Poll(ctx context.Context, deviceID, profileID, platform stri
 			st = nil // once
 		}
 		cmds := h.pending(t, afterSeq)
-		seq, wake := t.seq, t.wake
+		seq, wake := h.seqs[t.deviceID], t.wake
 		h.mu.Unlock()
 		if len(cmds) > 0 {
 			return cmds, seq
@@ -301,8 +306,8 @@ func (h *remoteHub) allowSenderLocked(sender string) (reason string) {
 }
 
 func (h *remoteHub) queueLocked(t *remoteTarget, cmd *gen.RemoteCommand) {
-	t.seq++
-	cmd.Seq = t.seq
+	h.seqs[t.deviceID]++
+	cmd.Seq = h.seqs[t.deviceID]
 	t.queue = append(t.queue, remoteQueued{cmd: cmd, at: h.now()})
 	if len(t.queue) > remoteQueueMax {
 		t.queue = t.queue[len(t.queue)-remoteQueueMax:]

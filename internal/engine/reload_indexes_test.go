@@ -26,7 +26,7 @@ func TestLoadPlugin_WholeReloadDropsIndexesKeepsLimiters(t *testing.T) {
 	// What the first version's code built: one index with stale records and
 	// one rate limiter.
 	if err := pluginIndexes.put(id, "idx", &luaIndex{
-		vals: [][]byte{[]byte(`{"v":"old"}`)},
+		vals: []string{`{"v":"old"}`},
 		keys: map[string][]int32{"k:old": {0}},
 	}); err != nil {
 		t.Fatal(err)

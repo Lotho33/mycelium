@@ -46,6 +46,12 @@ CREATE TABLE plugin_secrets (
 	key        TEXT NOT NULL,
 	value      TEXT NOT NULL,
 	PRIMARY KEY (plugin_id, profile_id, key)
+);
+CREATE TABLE pileus_profile_trust (
+	device_id  TEXT NOT NULL,
+	profile_id TEXT NOT NULL,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (device_id, profile_id)
 );`
 
 // setupFactoryResetTestDB seeds one row in each of the three tables
@@ -58,7 +64,9 @@ func setupFactoryResetTestDB(t *testing.T) {
 		t.Fatalf("open test db: %v", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(testFactoryResetSchema + managers.MyListSchema); err != nil {
+	// The same tables InitDB always creates — a factory reset deletes from
+	// every one of them.
+	if _, err := db.Exec(testFactoryResetSchema + managers.MyListSchema + managers.PlaylistsSchema + managers.SeriesLatestSchema + managers.InvitesSchema); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO pileus_devices(device_id) VALUES('dev1')`); err != nil {

@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -27,6 +29,11 @@ type callScope struct {
 	// globalBaseline is the set of _G keys right after the top-level script ran
 	// (snapshotGlobalBaseline). Not per-call state: reset() never touches it.
 	globalBaseline map[string]struct{}
+	// domHTML/domDoc: the document the last mycelium.dom.* call parsed on this
+	// state, reused while the html string is unchanged (buildDOMModule). reset()
+	// clears it, so a pooled state never carries a page over to the next call.
+	domHTML string
+	domDoc  *goquery.Document
 }
 
 func (s *callScope) set(ctx context.Context, profileID string, requireProxy bool, proxyURL string, onProgress ProgressFunc) {
@@ -44,6 +51,42 @@ func (s *callScope) parentCtx() context.Context {
 		return s.ctx
 	}
 	return context.Background()
+}
+
+type profileUseKey struct{}
+
+// WithProfileUse returns a ctx for one plugin call and the flag that call
+// raises when the plugin asks for something that belongs to the calling
+// profile: a secret (mycelium.context.get_secret) or the profile's id
+// (get_profile_id, which plugins use to key their own per-profile state). Left
+// down, the result does not depend on who asked and can serve other profiles.
+func WithProfileUse(ctx context.Context) (context.Context, *atomic.Bool) {
+	used := &atomic.Bool{}
+	return context.WithValue(ctx, profileUseKey{}, used), used
+}
+
+// markProfileUse raises the running call's WithProfileUse flag, if it has one.
+func (s *callScope) markProfileUse() {
+	if used, ok := s.parentCtx().Value(profileUseKey{}).(*atomic.Bool); ok {
+		used.Store(true)
+	}
+}
+
+type deviceUseKey struct{}
+
+// WithDeviceUse is WithProfileUse for the device behind the call: the flag goes
+// up when the plugin asks where it is (client_remote) or what it can play
+// (client_caps). The link may then not suit another kind of device.
+func WithDeviceUse(ctx context.Context) (context.Context, *atomic.Bool) {
+	used := &atomic.Bool{}
+	return context.WithValue(ctx, deviceUseKey{}, used), used
+}
+
+// markDeviceUse raises the running call's WithDeviceUse flag, if it has one.
+func (s *callScope) markDeviceUse() {
+	if used, ok := s.parentCtx().Value(deviceUseKey{}).(*atomic.Bool); ok {
+		used.Store(true)
+	}
 }
 
 // maxSDKTimeout caps a plugin-supplied timeout_seconds for a single SDK I/O.
@@ -65,6 +108,8 @@ func (s *callScope) reset() {
 	s.requireProxy = false
 	s.proxyURL = ""
 	s.onProgress = nil
+	s.domHTML = ""
+	s.domDoc = nil
 	// globalBaseline lives as long as the LState.
 }
 

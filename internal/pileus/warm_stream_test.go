@@ -166,7 +166,7 @@ func TestWarmStream_Budget(t *testing.T) {
 // A Play of a warmed stream counts as a warm hit, once.
 func TestWarmStream_HitCountedOnce(t *testing.T) {
 	warmTestEnv(t, newFakeResolve())
-	key := resolveFlightKey("p", "h1")
+	key := resolveFlightKey("p", "h1", "")
 	warmer.markCompleted(key)
 	if !warmer.takeHit(key) || warmer.takeHit(key) {
 		t.Fatal("a warmed stream must count as a hit exactly once")
@@ -182,19 +182,21 @@ func TestWarmStream_PlayJoiningWarmIsAHit(t *testing.T) {
 	<-f.started
 	playDone := make(chan bool, 1)
 	go func() {
-		_, joined, joinedWarm, err := resolveShared(context.Background(), "p", "h2", false, nil, f.run)
+		// The Play is of the warm's profile: another profile would get its own
+		// resolve instead of joining this flight.
+		_, joined, joinedWarm, err := resolveShared(warmCtx(), "p", "h2", false, nil, f.run)
 		playDone <- err == nil && joined && joinedWarm
 	}()
-	waitCallers(t, "h2", 2)
+	waitCallersProfile(t, "h2", "me", 2)
 	close(f.release)
 	if !<-playDone {
 		t.Fatal("Play did not join the warm")
 	}
 	// What ResolveStream checks once its resolve is back.
-	if !warmer.takeHit(resolveFlightKey("p", "h2")) {
+	if !warmer.takeHit(resolveFlightKey("p", "h2", "me")) {
 		t.Fatal("warm not completed by the time the joined Play returned")
 	}
-	if warmer.takeHit(resolveFlightKey("p", "h2")) {
+	if warmer.takeHit(resolveFlightKey("p", "h2", "me")) {
 		t.Fatal("hit counted twice")
 	}
 	waitWarmDone(t)
@@ -218,7 +220,7 @@ func TestWarmStream_BusyFailureNotRecent(t *testing.T) {
 	wantWarm(t, warmCall(t, "r2"), warmStarted, "")
 	waitWarmDone(t)
 	wantWarm(t, warmCall(t, "r2"), warmSkipped, warmReasonRecent)
-	if warmer.takeHit(resolveFlightKey("p", "r2")) {
+	if warmer.takeHit(resolveFlightKey("p", "r2", "me")) {
 		t.Fatal("a failed warm must not count as a hit")
 	}
 }

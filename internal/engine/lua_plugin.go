@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"mycelium/internal/core"
 	"mycelium/internal/managers"
@@ -193,6 +194,14 @@ func pluginHealthKey(pluginID string) string {
 	return "mycelium:plugin:" + pluginID + ":health"
 }
 
+// parsePluginHealth decodes a stored health record; an unparsable value reads
+// as "no task has run yet", like a missing key.
+func parsePluginHealth(raw string) pluginHealth {
+	var h pluginHealth
+	_ = json.Unmarshal([]byte(raw), &h)
+	return h
+}
+
 func (m *LuaPluginManager) getHealth(pluginID string) pluginHealth {
 	if managers.Redis == nil {
 		return pluginHealth{}
@@ -201,9 +210,7 @@ func (m *LuaPluginManager) getHealth(pluginID string) pluginHealth {
 	if err != nil || raw == "" {
 		return pluginHealth{}
 	}
-	var h pluginHealth
-	_ = json.Unmarshal([]byte(raw), &h)
-	return h
+	return parsePluginHealth(raw)
 }
 
 // RecordTaskResult updates pluginID's health after a task run. Callers
@@ -231,6 +238,41 @@ func (m *LuaPluginManager) RecordTaskResult(pluginID string, ok bool) {
 func (m *LuaPluginManager) GetReachability(pluginID string) (reachable bool, lastOkUnix int64) {
 	h := m.getHealth(pluginID)
 	return h.ConsecutiveFailures < reachableFailureThreshold, h.LastOkUnix
+}
+
+// PluginReachability is the batched form of GetReachability's two results.
+type PluginReachability struct {
+	Reachable  bool  // fewer than reachableFailureThreshold consecutive failures
+	LastOkUnix int64 // 0 when no task has run yet
+}
+
+// GetReachabilityBatch reports reachability for several plugins in one MGET
+// instead of one GET per plugin. A plugin with no stored health is reachable
+// and has never run yet, exactly like GetReachability on a fresh plugin.
+func (m *LuaPluginManager) GetReachabilityBatch(pluginIDs []string) map[string]PluginReachability {
+	out := make(map[string]PluginReachability, len(pluginIDs))
+	if len(pluginIDs) == 0 {
+		return out
+	}
+	var vals []string
+	if managers.Redis != nil {
+		keys := make([]string, len(pluginIDs))
+		for i, id := range pluginIDs {
+			keys[i] = pluginHealthKey(id)
+		}
+		vals, _ = managers.Redis.MGet(context.Background(), keys...)
+	}
+	for i, id := range pluginIDs {
+		var h pluginHealth
+		if i < len(vals) && vals[i] != "" {
+			h = parsePluginHealth(vals[i])
+		}
+		out[id] = PluginReachability{
+			Reachable:  h.ConsecutiveFailures < reachableFailureThreshold,
+			LastOkUnix: h.LastOkUnix,
+		}
+	}
+	return out
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -356,7 +398,7 @@ func (m *LuaPluginManager) TriggerLiveRefresh(pluginID string) (ok bool, message
 		return false, "un altro task è già in corso, riprova tra poco"
 	}
 	// Skip rather than wait when a task of this plugin is already running.
-	if !p.taskMu.TryLock() {
+	if !p.gate.mu.TryLock() {
 		ReleaseBgTaskSem()
 		return false, "un task di questo plugin è già in corso, riprova tra poco"
 	}
@@ -365,7 +407,7 @@ func (m *LuaPluginManager) TriggerLiveRefresh(pluginID string) (ok bool, message
 
 	go func() {
 		defer ReleaseBgTaskSem()
-		defer p.taskMu.Unlock()
+		defer p.gate.mu.Unlock()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("[lua] live refresh %s: PANIC recuperato: %v", pluginID, r)
@@ -389,6 +431,16 @@ func (m *LuaPluginManager) TriggerLiveRefresh(pluginID string) (ok bool, message
 // LuaPlugin — single loaded plugin
 // ─────────────────────────────────────────────────────────────────────────────
 
+// pluginTaskGate keeps a plugin's tasks from stacking: mu serializes them and
+// queued remembers the functions with a run already running or waiting for mu.
+// One per plugin id, kept by the manager across reloads — a reload builds a new
+// *LuaPlugin, and the run started by the previous one must still block a second
+// execution of the same task (see LuaPluginManager.taskGates).
+type pluginTaskGate struct {
+	mu     sync.Mutex
+	queued sync.Map
+}
+
 type LuaPlugin struct {
 	Manifest LuaManifest
 	Dir      string
@@ -397,10 +449,9 @@ type LuaPlugin struct {
 
 	stopHR   chan struct{}
 	cronStop chan struct{}
-	taskMu   sync.Mutex // serializes this plugin's tasks
-	// taskQueued holds the functions with a run already running or waiting
-	// for taskMu, so a cron tick never stacks a second run of the same task.
-	taskQueued sync.Map
+	// gate is the plugin id's task lock and queued set, owned by the manager
+	// and shared by every instance loaded for that id (see LuaPluginManager).
+	gate *pluginTaskGate
 	// backoff pauses scheduled tasks that keep failing (task_backoff.go).
 	backoff taskBackoff
 
@@ -504,6 +555,14 @@ type LuaPluginManager struct {
 
 	// readCo merges identical concurrent read calls, see lua_readcoalesce.go.
 	readCo readCoalescer
+
+	// taskGates holds one pluginTaskGate per plugin id (pluginID →
+	// *pluginTaskGate). Keyed by id instead of living on the instance: loadPlugin
+	// replaces m.plugins[id] with a new instance, and the anti-stacking state of
+	// a task still running on the old one must survive that. Never dropped, not
+	// even on unload: an update unloads before loading, and a gate reset there
+	// would stack the new version's run on the one still going.
+	taskGates sync.Map
 }
 
 // ProxyClientFor returns a cached http.Client bound to proxyURL (nil when
@@ -652,6 +711,7 @@ func (m *LuaPluginManager) loadPlugin(dir string) error {
 		return fmt.Errorf("lua pool for %s: %w", mf.ID, err)
 	}
 
+	gate, _ := m.taskGates.LoadOrStore(mf.ID, &pluginTaskGate{})
 	p := &LuaPlugin{
 		Manifest: mf,
 		Dir:      dir,
@@ -659,6 +719,7 @@ func (m *LuaPluginManager) loadPlugin(dir string) error {
 		LogBuf:   logBuf,
 		stopHR:   make(chan struct{}),
 		cronStop: make(chan struct{}),
+		gate:     gate.(*pluginTaskGate),
 	}
 
 	m.mu.Lock()
@@ -839,10 +900,10 @@ func (m *LuaPluginManager) TryAcquirePluginTaskLock(pluginID string) (release fu
 	if !found {
 		return nil, false
 	}
-	if !p.taskMu.TryLock() {
+	if !p.gate.mu.TryLock() {
 		return nil, false
 	}
-	return p.taskMu.Unlock, true
+	return p.gate.mu.Unlock, true
 }
 
 // taskDue reports whether t should run now: never run before, or its
@@ -884,15 +945,21 @@ func (m *LuaPluginManager) runTaskNow(p *LuaPlugin, t LuaManifestTask) {
 	if wait := p.backoff.paused(t.Function); wait > 0 {
 		return // logged when the pause started
 	}
-	if _, busy := p.taskQueued.LoadOrStore(t.Function, true); busy {
+	if _, busy := p.gate.queued.LoadOrStore(t.Function, true); busy {
 		log.Printf("[lua] task %s/%s: skip (esecuzione precedente ancora in corso)", p.Manifest.ID, t.Function)
 		return
 	}
-	defer p.taskQueued.Delete(t.Function)
-	p.taskMu.Lock()
-	defer p.taskMu.Unlock()
+	defer p.gate.queued.Delete(t.Function)
+	p.gate.mu.Lock()
+	defer p.gate.mu.Unlock()
 	bgTaskSem <- struct{}{}
 	defer func() { <-bgTaskSem }()
+	// Both waits above can take minutes: re-check the gate now that they are
+	// over, or an admin «Ferma» pressed while this task queued still runs.
+	if !m.IsOperational(p.Manifest.ID) {
+		log.Printf("[lua] task %s/%s: skip (plugin non attivo dopo la coda: %s)", p.Manifest.ID, t.Function, m.RunStateOf(p.Manifest.ID))
+		return
+	}
 	// Recover here: this runs in its own goroutine, and an unrecovered panic
 	// would crash the process with bgTaskSem/taskMu still held.
 	defer func() {
@@ -1279,8 +1346,14 @@ func (m *LuaPluginManager) CallEntrypointJSON(pluginID, ep string, args map[stri
 func (m *LuaPluginManager) CallEntrypointJSONCtx(ctx context.Context, pluginID, ep string, args map[string]any, profileID string) (json.RawMessage, error) {
 	if coalescibleRead(ep) {
 		if key, ok := readKey(pluginID, ep, profileID, args); ok {
+			// Detached from the caller's cancellation (others may be waiting on
+			// it), not from its device: a plugin orders its sources by what the
+			// device plays (client_caps), so only devices alike share a read.
+			remote, caps := ClientRemote(ctx), ClientCapsFrom(ctx)
+			dev := WithClientCaps(WithClientRemote(context.Background(), remote), caps)
+			key += "\x00" + strconv.FormatBool(remote) + "\x00" + caps.String()
 			return m.readCo.do(key, func() (json.RawMessage, error) {
-				return m.callEntrypointJSON(context.Background(), pluginID, ep, args, profileID, nil, false, 0)
+				return m.callEntrypointJSON(dev, pluginID, ep, args, profileID, nil, false, 0)
 			})
 		}
 	}
@@ -1452,8 +1525,7 @@ func luaValueToJSONGuarded(w *bytes.Buffer, v lua.LValue, g *luaConvGuard) {
 			w.WriteString(strconv.FormatFloat(f, 'f', -1, 64))
 		}
 	case lua.LString:
-		b, _ := json.Marshal(string(val))
-		w.Write(b)
+		writeJSONString(w, string(val))
 	case *lua.LTable:
 		if !g.enter(val) {
 			w.WriteString("null") // cycle / too deep / too many tables
@@ -1462,8 +1534,7 @@ func luaValueToJSONGuarded(w *bytes.Buffer, v lua.LValue, g *luaConvGuard) {
 		luaTableToJSON(w, val, g)
 		g.leave(val)
 	default:
-		b, _ := json.Marshal(v.String())
-		w.Write(b)
+		writeJSONString(w, v.String())
 	}
 }
 
@@ -1471,18 +1542,23 @@ func luaValueToJSONGuarded(w *bytes.Buffer, v lua.LValue, g *luaConvGuard) {
 func luaTableToJSON(w *bytes.Buffer, t *lua.LTable, g *luaConvGuard) {
 	isArray := true
 	maxIdx := 0
-	t.ForEach(func(k, _ lua.LValue) {
-		if n, ok := k.(lua.LNumber); ok {
-			idx := int(n)
-			if float64(idx) == float64(n) && idx >= 1 {
-				if idx > maxIdx {
-					maxIdx = idx
-				}
-				return
-			}
+	// One key that is not an index decides the table is an object, so the scan
+	// stops there instead of walking the whole table twice.
+	for k, _ := t.Next(lua.LNil); k != lua.LNil; k, _ = t.Next(k) {
+		n, ok := k.(lua.LNumber)
+		if !ok {
+			isArray = false
+			break
 		}
-		isArray = false
-	})
+		idx := int(n)
+		if float64(idx) != float64(n) || idx < 1 {
+			isArray = false
+			break
+		}
+		if idx > maxIdx {
+			maxIdx = idx
+		}
+	}
 	if isArray && maxIdx == t.Len() {
 		w.WriteByte('[')
 		for i := 1; i <= maxIdx; i++ {
@@ -1496,21 +1572,91 @@ func luaTableToJSON(w *bytes.Buffer, t *lua.LTable, g *luaConvGuard) {
 	}
 	w.WriteByte('{')
 	first := true
-	t.ForEach(func(k, v lua.LValue) {
+	// Next hands back the key the table already holds, where ForEach would box
+	// a fresh LValue per entry.
+	for k, v := t.Next(lua.LNil); k != lua.LNil; k, v = t.Next(k) {
 		if !first {
 			w.WriteByte(',')
 		}
 		first = false
-		kb, _ := json.Marshal(k.String())
-		w.Write(kb)
+		writeJSONString(w, k.String())
 		w.WriteByte(':')
 		luaValueToJSONGuarded(w, v, g)
-	})
+	}
 	w.WriteByte('}')
 }
 
+// jsonHexDigits is the nibble table for the \uXXXX escapes.
+const jsonHexDigits = "0123456789abcdef"
+
+// writeJSONString appends s to w as a JSON string with the escaping
+// encoding/json applies by default: quote and backslash, the control
+// characters, < > & (a plugin title cannot inject markup into a response),
+// invalid UTF-8 as U+FFFD and U+2028/U+2029. json.Marshal instead allocates an
+// encoder and a growing []byte per string, and a plugin result carries
+// thousands of them.
+func writeJSONString(w *bytes.Buffer, s string) {
+	w.WriteByte('"')
+	start := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c >= 0x20 && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' {
+				i++
+				continue
+			}
+			w.WriteString(s[start:i])
+			switch c {
+			case '\\', '"':
+				w.WriteByte('\\')
+				w.WriteByte(c)
+			case '\b':
+				w.WriteString(`\b`)
+			case '\f':
+				w.WriteString(`\f`)
+			case '\n':
+				w.WriteString(`\n`)
+			case '\r':
+				w.WriteString(`\r`)
+			case '\t':
+				w.WriteString(`\t`)
+			default: // every other byte below 0x20
+				w.WriteString(`\u00`)
+				w.WriteByte(jsonHexDigits[c>>4])
+				w.WriteByte(jsonHexDigits[c&0xF])
+			}
+			i++
+			start = i
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			// encoding/json replaces an invalid byte with U+FFFD itself.
+			w.WriteString(s[start:i])
+			w.WriteString("\uFFFD")
+			i += size
+			start = i
+			continue
+		}
+		// U+2028/U+2029 are legal JSON but not legal JavaScript, so
+		// encoding/json escapes them unconditionally.
+		if r == '\u2028' || r == '\u2029' {
+			w.WriteString(s[start:i])
+			w.WriteString(`\u202`)
+			w.WriteByte(jsonHexDigits[r&0xF])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	w.WriteString(s[start:])
+	w.WriteByte('"')
+}
+
 // GetStatusBatch reads the runtime status of several plugins in one MGET;
-// statusFallback derives one for a plugin that never set it.
+// statusFallback derives one for a plugin that never set it. The health keys
+// ride the same MGET, so the fallback costs no extra GET per plugin.
 func (m *LuaPluginManager) GetStatusBatch(pluginIDs []string) map[string]PluginStatus {
 	result := make(map[string]PluginStatus, len(pluginIDs))
 	if len(pluginIDs) == 0 {
@@ -1518,9 +1664,12 @@ func (m *LuaPluginManager) GetStatusBatch(pluginIDs []string) map[string]PluginS
 	}
 	var vals []string
 	if managers.Redis != nil {
-		keys := make([]string, len(pluginIDs))
-		for i, id := range pluginIDs {
-			keys[i] = pluginStatusKey(id)
+		keys := make([]string, 0, len(pluginIDs)*2)
+		for _, id := range pluginIDs {
+			keys = append(keys, pluginStatusKey(id))
+		}
+		for _, id := range pluginIDs {
+			keys = append(keys, pluginHealthKey(id))
 		}
 		vals, _ = managers.Redis.MGet(context.Background(), keys...)
 	}
@@ -1532,7 +1681,12 @@ func (m *LuaPluginManager) GetStatusBatch(pluginIDs []string) map[string]PluginS
 				continue
 			}
 		}
-		result[id] = m.statusFallback(id)
+		// Second half of the MGET: this plugin's health, for the fallback.
+		var h pluginHealth
+		if hi := len(pluginIDs) + i; hi < len(vals) && vals[hi] != "" {
+			h = parsePluginHealth(vals[hi])
+		}
+		result[id] = m.statusFallback(id, &h)
 	}
 	return result
 }
@@ -1608,12 +1762,15 @@ func (m *LuaPluginManager) GetMetaWithStatus() []LuaPluginMeta {
 	}
 	m.mu.RUnlock()
 
+	// One MGET for every plugin's status (+ health for the fallback) instead
+	// of two GETs per plugin.
+	statuses := m.GetStatusBatch(ids)
 	out := make([]LuaPluginMeta, 0, len(ids))
 	for _, id := range ids {
 		missing := m.MissingRequiredSettings(id)
 		out = append(out, LuaPluginMeta{
 			LuaManifest:     manifests[id],
-			Status:          m.GetStatus(id),
+			Status:          statuses[id],
 			RunState:        m.RunStateOf(id),
 			MissingRequired: missing,
 			Egress:          m.PluginEgress(id),
@@ -1647,15 +1804,20 @@ func (m *LuaPluginManager) GetStatus(pluginID string) PluginStatus {
 			}
 		}
 	}
-	return m.statusFallback(pluginID)
+	return m.statusFallback(pluginID, nil)
 }
 
 // statusFallback derives a status for a plugin that never called
 // set_plugin_status: a running plugin with scheduled tasks and no successful
-// run yet is still warming up ("syncing").
-func (m *LuaPluginManager) statusFallback(pluginID string) PluginStatus {
+// run yet is still warming up ("syncing"). h is the plugin's health when the
+// caller already read it (batch paths); nil reads it here, with one GET.
+func (m *LuaPluginManager) statusFallback(pluginID string, h *pluginHealth) PluginStatus {
 	if m.RunStateOf(pluginID) == RunStateRunning && m.hasScheduledTasks(pluginID) {
-		if _, lastOk := m.GetReachability(pluginID); lastOk == 0 {
+		if h == nil {
+			health := m.getHealth(pluginID)
+			h = &health
+		}
+		if h.LastOkUnix == 0 {
 			return PluginStatus{Label: StatusSyncing, Detail: "Prima indicizzazione in corso…"}
 		}
 	}
@@ -2063,18 +2225,24 @@ func luaToGoGuarded(v lua.LValue, g *luaConvGuard) any {
 func luaTableToGo(t *lua.LTable, g *luaConvGuard) any {
 	isArray := true
 	maxIdx := 0
-	t.ForEach(func(k, _ lua.LValue) {
-		if n, ok := k.(lua.LNumber); ok {
-			idx := int(n)
-			if float64(idx) == float64(n) && idx >= 1 {
-				if idx > maxIdx {
-					maxIdx = idx
-				}
-				return
-			}
+	// Next hands back the key the table already holds, where ForEach would box a
+	// fresh LValue per entry, and one key that is not an index already decides the
+	// table is an object, so the scan stops there.
+	for k, _ := t.Next(lua.LNil); k != lua.LNil; k, _ = t.Next(k) {
+		n, ok := k.(lua.LNumber)
+		if !ok {
+			isArray = false
+			break
 		}
-		isArray = false
-	})
+		idx := int(n)
+		if float64(idx) != float64(n) || idx < 1 {
+			isArray = false
+			break
+		}
+		if idx > maxIdx {
+			maxIdx = idx
+		}
+	}
 	if isArray && maxIdx == t.Len() {
 		arr := make([]any, 0, maxIdx)
 		for i := 1; i <= maxIdx; i++ {
@@ -2083,8 +2251,8 @@ func luaTableToGo(t *lua.LTable, g *luaConvGuard) any {
 		return arr
 	}
 	m := make(map[string]any)
-	t.ForEach(func(k, v lua.LValue) {
+	for k, v := t.Next(lua.LNil); k != lua.LNil; k, v = t.Next(k) {
 		m[k.String()] = luaToGoGuarded(v, g)
-	})
+	}
 	return m
 }

@@ -186,6 +186,50 @@ func TestProxySegment_StalledBodyIsResumed(t *testing.T) {
 	}
 }
 
+// A player with enough buffered stops reading for minutes: that is not a
+// stalled upstream, and its connection must not be cut and asked for again.
+func TestProxySegment_SlowReaderIsNotAStall(t *testing.T) {
+	setupRangeTest(t)
+	old := segmentBodyIdle
+	segmentBodyIdle = 150 * time.Millisecond
+	defer func() { segmentBodyIdle = old }()
+
+	// Past segmentBufferLimit and the socket buffers: the write is held.
+	data := bytes.Repeat([]byte("podcast "), (segmentBufferLimit+32<<20)/8)
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		http.ServeContent(w, r, "ep.mp3", time.Time{}, bytes.NewReader(data))
+	}))
+	defer upstream.Close()
+	srv := proxyServer(t)
+
+	// The whole file is copied through, a range is streamed: two paths.
+	for i, rg := range []string{"", "bytes=1-"} {
+		want := data[i:]
+		hits.Store(0)
+		resp := rangeGet(t, proxied(srv, fmt.Sprintf("%s/ep%d.mp3", upstream.URL, i)), rg)
+		head := make([]byte, 1<<20)
+		if _, err := io.ReadFull(resp.Body, head); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		rest, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Errorf("range %q: read after the pause: %v", rg, err)
+			continue
+		}
+		if !bytes.Equal(append(head, rest...), want) {
+			t.Errorf("range %q: got %d bytes, want %d", rg, len(head)+len(rest), len(want))
+		}
+		if n := hits.Load(); n != 1 {
+			t.Errorf("range %q: upstream asked %d times, want 1", rg, n)
+		}
+	}
+}
+
 // A streamed body that keeps flowing outlives the retry budget: the budget
 // bounds getting an answer, not relaying it.
 func TestProxySegment_StreamedBodyOutlivesTheRetryBudget(t *testing.T) {

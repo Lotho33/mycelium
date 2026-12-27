@@ -71,6 +71,35 @@ func prefetchReq(ctx context.Context, method, targetURL string, opts managers.Pr
 	return req.WithContext(ctx), nil
 }
 
+// prefetchShared returns segURL's body from the warm cache, or fetches it once
+// for everyone asking and leaves it there: another device may be opening the
+// same stream, or playing it already.
+func prefetchShared(ctx context.Context, segURL string, fetch func() ([]byte, error)) ([]byte, error) {
+	if body, ok := managers.Segments.Get(segURL); ok {
+		return body, nil
+	}
+	f, leader := joinSegFlight(segURL)
+	if leader {
+		defer f.finish(segURL)
+	} else {
+		defer f.waiters.Add(-1)
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	// Also for a leader: the previous flight may have ended in between.
+	if body, ok := managers.Segments.Get(segURL); ok {
+		return body, nil
+	}
+	body, err := fetch()
+	if err == nil {
+		managers.Segments.Put(segURL, body)
+	}
+	return body, err
+}
+
 // prefetchHLSHead — see managers.PrefetchHLSHead.
 func prefetchHLSHead(ctx context.Context, rawURL string, opts managers.PrefetchOptions, emit func(managers.PrefetchProgress)) managers.PrefetchResult {
 	res := managers.PrefetchResult{}
@@ -203,7 +232,9 @@ func prefetchHLSHead(ctx context.Context, rawURL string, opts managers.PrefetchO
 			res.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 			break
 		}
-		body, ferr := fetchSegment(ctx, segClient, segURL, opts, encrypted)
+		body, ferr := prefetchShared(ctx, segURL, func() ([]byte, error) {
+			return fetchSegment(ctx, segClient, segURL, opts, encrypted)
+		})
 		if ferr != nil {
 			if ctx.Err() != nil {
 				res.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
@@ -212,7 +243,6 @@ func prefetchHLSHead(ctx context.Context, rawURL string, opts managers.PrefetchO
 			}
 			break
 		}
-		managers.Segments.Put(segURL, body)
 		if len(probeBodies) < 2 {
 			probeURLs = append(probeURLs, segURL)
 			probeBodies = append(probeBodies, body)

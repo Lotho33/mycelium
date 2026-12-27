@@ -137,6 +137,15 @@ func createInvite(w http.ResponseWriter, r *http.Request) {
 	inv := managers.Invite{Code: pileus.NewInviteCode(), Label: label, ShareURL: share, ShareID: shareID,
 		ExpiresAt: time.Now().Add(time.Duration(days) * 24 * time.Hour).Unix()}
 	if err := managers.DB.CreateInvite(inv.Code, inv.Label, inv.ShareURL, inv.ShareID, time.Unix(inv.ExpiresAt, 0)); err != nil {
+		// The row is the only copy of the share id: without it nothing can
+		// delete the share the API just created, so try it here (best-effort).
+		if shareID != "" {
+			if token := tsAPIToken(); token != "" {
+				if err := tsDeleteShare(r.Context(), token, shareID); err != nil {
+					log.Printf("[invites] condivisione Tailscale %s non eliminata: %v", shareID, err)
+				}
+			}
+		}
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}

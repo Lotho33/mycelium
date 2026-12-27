@@ -343,7 +343,7 @@ func (x RemotePlayerState_Phase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RemotePlayerState_Phase.Descriptor instead.
 func (RemotePlayerState_Phase) EnumDescriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{78, 0}
+	return file_media_proto_rawDescGZIP(), []int{87, 0}
 }
 
 // CatalogItem is the lightweight tile object used in catalog/search/browse.
@@ -6343,6 +6343,472 @@ func (x *SetMyListItemResponse) GetOk() bool {
 	return false
 }
 
+// A playlist the profile made (or imported from the dashboard): songs of one
+// plugin, in order. The server stores the cards as sent, like MyListItem.
+type Playlist struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	PluginId      string                 `protobuf:"bytes,2,opt,name=plugin_id,json=pluginId,proto3" json:"plugin_id,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	CoverUrl      string                 `protobuf:"bytes,4,opt,name=cover_url,json=coverUrl,proto3" json:"cover_url,omitempty"`     // set by the server: the first song's
+	Count         int32                  `protobuf:"varint,5,opt,name=count,proto3" json:"count,omitempty"`                          // set by the server
+	UpdatedAt     int64                  `protobuf:"varint,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"` // unix seconds, set by the server
+	Items         []*CatalogItem         `protobuf:"bytes,7,rep,name=items,proto3" json:"items,omitempty"`                           // only in GetPlaylist's answer
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Playlist) Reset() {
+	*x = Playlist{}
+	mi := &file_media_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Playlist) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Playlist) ProtoMessage() {}
+
+func (x *Playlist) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Playlist.ProtoReflect.Descriptor instead.
+func (*Playlist) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *Playlist) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Playlist) GetPluginId() string {
+	if x != nil {
+		return x.PluginId
+	}
+	return ""
+}
+
+func (x *Playlist) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Playlist) GetCoverUrl() string {
+	if x != nil {
+		return x.CoverUrl
+	}
+	return ""
+}
+
+func (x *Playlist) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *Playlist) GetUpdatedAt() int64 {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return 0
+}
+
+func (x *Playlist) GetItems() []*CatalogItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// Empty plugin_id = every plugin. Last changed first, without the items.
+type PlaylistsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PluginId      string                 `protobuf:"bytes,1,opt,name=plugin_id,json=pluginId,proto3" json:"plugin_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlaylistsRequest) Reset() {
+	*x = PlaylistsRequest{}
+	mi := &file_media_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlaylistsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlaylistsRequest) ProtoMessage() {}
+
+func (x *PlaylistsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlaylistsRequest.ProtoReflect.Descriptor instead.
+func (*PlaylistsRequest) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *PlaylistsRequest) GetPluginId() string {
+	if x != nil {
+		return x.PluginId
+	}
+	return ""
+}
+
+type PlaylistsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Playlists     []*Playlist            `protobuf:"bytes,1,rep,name=playlists,proto3" json:"playlists,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlaylistsResponse) Reset() {
+	*x = PlaylistsResponse{}
+	mi := &file_media_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlaylistsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlaylistsResponse) ProtoMessage() {}
+
+func (x *PlaylistsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlaylistsResponse.ProtoReflect.Descriptor instead.
+func (*PlaylistsResponse) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *PlaylistsResponse) GetPlaylists() []*Playlist {
+	if x != nil {
+		return x.Playlists
+	}
+	return nil
+}
+
+type PlaylistRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlaylistRequest) Reset() {
+	*x = PlaylistRequest{}
+	mi := &file_media_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlaylistRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlaylistRequest) ProtoMessage() {}
+
+func (x *PlaylistRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlaylistRequest.ProtoReflect.Descriptor instead.
+func (*PlaylistRequest) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *PlaylistRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// Empty id = a new playlist. set_items replaces the songs (reorder, remove);
+// without it only the name changes. Answers the playlist without the items.
+type SavePlaylistRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Playlist      *Playlist              `protobuf:"bytes,1,opt,name=playlist,proto3" json:"playlist,omitempty"`
+	SetItems      bool                   `protobuf:"varint,2,opt,name=set_items,json=setItems,proto3" json:"set_items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavePlaylistRequest) Reset() {
+	*x = SavePlaylistRequest{}
+	mi := &file_media_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePlaylistRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePlaylistRequest) ProtoMessage() {}
+
+func (x *SavePlaylistRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePlaylistRequest.ProtoReflect.Descriptor instead.
+func (*SavePlaylistRequest) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *SavePlaylistRequest) GetPlaylist() *Playlist {
+	if x != nil {
+		return x.Playlist
+	}
+	return nil
+}
+
+func (x *SavePlaylistRequest) GetSetItems() bool {
+	if x != nil {
+		return x.SetItems
+	}
+	return false
+}
+
+// Appends; a song already there is left where it is and not counted.
+type AddToPlaylistRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Items         []*CatalogItem         `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddToPlaylistRequest) Reset() {
+	*x = AddToPlaylistRequest{}
+	mi := &file_media_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddToPlaylistRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddToPlaylistRequest) ProtoMessage() {}
+
+func (x *AddToPlaylistRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddToPlaylistRequest.ProtoReflect.Descriptor instead.
+func (*AddToPlaylistRequest) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *AddToPlaylistRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AddToPlaylistRequest) GetItems() []*CatalogItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type AddToPlaylistResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Added         int32                  `protobuf:"varint,1,opt,name=added,proto3" json:"added,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddToPlaylistResponse) Reset() {
+	*x = AddToPlaylistResponse{}
+	mi := &file_media_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddToPlaylistResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddToPlaylistResponse) ProtoMessage() {}
+
+func (x *AddToPlaylistResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddToPlaylistResponse.ProtoReflect.Descriptor instead.
+func (*AddToPlaylistResponse) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *AddToPlaylistResponse) GetAdded() int32 {
+	if x != nil {
+		return x.Added
+	}
+	return 0
+}
+
+type DeletePlaylistRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePlaylistRequest) Reset() {
+	*x = DeletePlaylistRequest{}
+	mi := &file_media_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePlaylistRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePlaylistRequest) ProtoMessage() {}
+
+func (x *DeletePlaylistRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePlaylistRequest.ProtoReflect.Descriptor instead.
+func (*DeletePlaylistRequest) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *DeletePlaylistRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type DeletePlaylistResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePlaylistResponse) Reset() {
+	*x = DeletePlaylistResponse{}
+	mi := &file_media_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePlaylistResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePlaylistResponse) ProtoMessage() {}
+
+func (x *DeletePlaylistResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_media_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePlaylistResponse.ProtoReflect.Descriptor instead.
+func (*DeletePlaylistResponse) Descriptor() ([]byte, []int) {
+	return file_media_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *DeletePlaylistResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
 // New episodes of the series this profile follows (in its list, or watched):
 // the server checks each followed series once a day (the plugin's
 // SeriesDetails.latest_episode) and lists the ones with an episode out after
@@ -6357,7 +6823,7 @@ type NewEpisodesRequest struct {
 
 func (x *NewEpisodesRequest) Reset() {
 	*x = NewEpisodesRequest{}
-	mi := &file_media_proto_msgTypes[71]
+	mi := &file_media_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6369,7 +6835,7 @@ func (x *NewEpisodesRequest) String() string {
 func (*NewEpisodesRequest) ProtoMessage() {}
 
 func (x *NewEpisodesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[71]
+	mi := &file_media_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6382,7 +6848,7 @@ func (x *NewEpisodesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewEpisodesRequest.ProtoReflect.Descriptor instead.
 func (*NewEpisodesRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{71}
+	return file_media_proto_rawDescGZIP(), []int{80}
 }
 
 type NewEpisode struct {
@@ -6408,7 +6874,7 @@ type NewEpisode struct {
 
 func (x *NewEpisode) Reset() {
 	*x = NewEpisode{}
-	mi := &file_media_proto_msgTypes[72]
+	mi := &file_media_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6420,7 +6886,7 @@ func (x *NewEpisode) String() string {
 func (*NewEpisode) ProtoMessage() {}
 
 func (x *NewEpisode) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[72]
+	mi := &file_media_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6433,7 +6899,7 @@ func (x *NewEpisode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewEpisode.ProtoReflect.Descriptor instead.
 func (*NewEpisode) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{72}
+	return file_media_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *NewEpisode) GetPluginId() string {
@@ -6515,7 +6981,7 @@ type NewEpisodesResponse struct {
 
 func (x *NewEpisodesResponse) Reset() {
 	*x = NewEpisodesResponse{}
-	mi := &file_media_proto_msgTypes[73]
+	mi := &file_media_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6527,7 +6993,7 @@ func (x *NewEpisodesResponse) String() string {
 func (*NewEpisodesResponse) ProtoMessage() {}
 
 func (x *NewEpisodesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[73]
+	mi := &file_media_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6540,7 +7006,7 @@ func (x *NewEpisodesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewEpisodesResponse.ProtoReflect.Descriptor instead.
 func (*NewEpisodesResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{73}
+	return file_media_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *NewEpisodesResponse) GetItems() []*NewEpisode {
@@ -6565,7 +7031,7 @@ type CalendarRequest struct {
 
 func (x *CalendarRequest) Reset() {
 	*x = CalendarRequest{}
-	mi := &file_media_proto_msgTypes[74]
+	mi := &file_media_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6577,7 +7043,7 @@ func (x *CalendarRequest) String() string {
 func (*CalendarRequest) ProtoMessage() {}
 
 func (x *CalendarRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[74]
+	mi := &file_media_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6590,7 +7056,7 @@ func (x *CalendarRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalendarRequest.ProtoReflect.Descriptor instead.
 func (*CalendarRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{74}
+	return file_media_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *CalendarRequest) GetFrom() string {
@@ -6636,7 +7102,7 @@ type CalendarEntry struct {
 
 func (x *CalendarEntry) Reset() {
 	*x = CalendarEntry{}
-	mi := &file_media_proto_msgTypes[75]
+	mi := &file_media_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6648,7 +7114,7 @@ func (x *CalendarEntry) String() string {
 func (*CalendarEntry) ProtoMessage() {}
 
 func (x *CalendarEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[75]
+	mi := &file_media_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6661,7 +7127,7 @@ func (x *CalendarEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalendarEntry.ProtoReflect.Descriptor instead.
 func (*CalendarEntry) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{75}
+	return file_media_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CalendarEntry) GetPluginId() string {
@@ -6723,7 +7189,7 @@ type CalendarResponse struct {
 
 func (x *CalendarResponse) Reset() {
 	*x = CalendarResponse{}
-	mi := &file_media_proto_msgTypes[76]
+	mi := &file_media_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6735,7 +7201,7 @@ func (x *CalendarResponse) String() string {
 func (*CalendarResponse) ProtoMessage() {}
 
 func (x *CalendarResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[76]
+	mi := &file_media_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6748,7 +7214,7 @@ func (x *CalendarResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalendarResponse.ProtoReflect.Descriptor instead.
 func (*CalendarResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{76}
+	return file_media_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *CalendarResponse) GetEntries() []*CalendarEntry {
@@ -6776,7 +7242,7 @@ type RemoteTrack struct {
 
 func (x *RemoteTrack) Reset() {
 	*x = RemoteTrack{}
-	mi := &file_media_proto_msgTypes[77]
+	mi := &file_media_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6788,7 +7254,7 @@ func (x *RemoteTrack) String() string {
 func (*RemoteTrack) ProtoMessage() {}
 
 func (x *RemoteTrack) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[77]
+	mi := &file_media_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6801,7 +7267,7 @@ func (x *RemoteTrack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteTrack.ProtoReflect.Descriptor instead.
 func (*RemoteTrack) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{77}
+	return file_media_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *RemoteTrack) GetId() string {
@@ -6863,7 +7329,7 @@ type RemotePlayerState struct {
 
 func (x *RemotePlayerState) Reset() {
 	*x = RemotePlayerState{}
-	mi := &file_media_proto_msgTypes[78]
+	mi := &file_media_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6875,7 +7341,7 @@ func (x *RemotePlayerState) String() string {
 func (*RemotePlayerState) ProtoMessage() {}
 
 func (x *RemotePlayerState) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[78]
+	mi := &file_media_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6888,7 +7354,7 @@ func (x *RemotePlayerState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemotePlayerState.ProtoReflect.Descriptor instead.
 func (*RemotePlayerState) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{78}
+	return file_media_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *RemotePlayerState) GetPhase() RemotePlayerState_Phase {
@@ -7091,7 +7557,7 @@ type RemotePlay struct {
 
 func (x *RemotePlay) Reset() {
 	*x = RemotePlay{}
-	mi := &file_media_proto_msgTypes[79]
+	mi := &file_media_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7103,7 +7569,7 @@ func (x *RemotePlay) String() string {
 func (*RemotePlay) ProtoMessage() {}
 
 func (x *RemotePlay) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[79]
+	mi := &file_media_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7116,7 +7582,7 @@ func (x *RemotePlay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemotePlay.ProtoReflect.Descriptor instead.
 func (*RemotePlay) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{79}
+	return file_media_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *RemotePlay) GetPluginId() string {
@@ -7235,7 +7701,7 @@ type RemoteTarget struct {
 
 func (x *RemoteTarget) Reset() {
 	*x = RemoteTarget{}
-	mi := &file_media_proto_msgTypes[80]
+	mi := &file_media_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7247,7 +7713,7 @@ func (x *RemoteTarget) String() string {
 func (*RemoteTarget) ProtoMessage() {}
 
 func (x *RemoteTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[80]
+	mi := &file_media_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7260,7 +7726,7 @@ func (x *RemoteTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteTarget.ProtoReflect.Descriptor instead.
 func (*RemoteTarget) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{80}
+	return file_media_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *RemoteTarget) GetDeviceId() string {
@@ -7324,7 +7790,7 @@ type RemoteAccessRequest struct {
 
 func (x *RemoteAccessRequest) Reset() {
 	*x = RemoteAccessRequest{}
-	mi := &file_media_proto_msgTypes[81]
+	mi := &file_media_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7336,7 +7802,7 @@ func (x *RemoteAccessRequest) String() string {
 func (*RemoteAccessRequest) ProtoMessage() {}
 
 func (x *RemoteAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[81]
+	mi := &file_media_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7349,7 +7815,7 @@ func (x *RemoteAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteAccessRequest.ProtoReflect.Descriptor instead.
 func (*RemoteAccessRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{81}
+	return file_media_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *RemoteAccessRequest) GetFromProfileName() string {
@@ -7382,7 +7848,7 @@ type RemoteCommand struct {
 
 func (x *RemoteCommand) Reset() {
 	*x = RemoteCommand{}
-	mi := &file_media_proto_msgTypes[82]
+	mi := &file_media_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7394,7 +7860,7 @@ func (x *RemoteCommand) String() string {
 func (*RemoteCommand) ProtoMessage() {}
 
 func (x *RemoteCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[82]
+	mi := &file_media_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7407,7 +7873,7 @@ func (x *RemoteCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteCommand.ProtoReflect.Descriptor instead.
 func (*RemoteCommand) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{82}
+	return file_media_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *RemoteCommand) GetSeq() int64 {
@@ -7581,7 +8047,7 @@ type PollRemoteRequest struct {
 
 func (x *PollRemoteRequest) Reset() {
 	*x = PollRemoteRequest{}
-	mi := &file_media_proto_msgTypes[83]
+	mi := &file_media_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7593,7 +8059,7 @@ func (x *PollRemoteRequest) String() string {
 func (*PollRemoteRequest) ProtoMessage() {}
 
 func (x *PollRemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[83]
+	mi := &file_media_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7606,7 +8072,7 @@ func (x *PollRemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollRemoteRequest.ProtoReflect.Descriptor instead.
 func (*PollRemoteRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{83}
+	return file_media_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *PollRemoteRequest) GetAfterSeq() int64 {
@@ -7647,7 +8113,7 @@ type PollRemoteResponse struct {
 
 func (x *PollRemoteResponse) Reset() {
 	*x = PollRemoteResponse{}
-	mi := &file_media_proto_msgTypes[84]
+	mi := &file_media_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7659,7 +8125,7 @@ func (x *PollRemoteResponse) String() string {
 func (*PollRemoteResponse) ProtoMessage() {}
 
 func (x *PollRemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[84]
+	mi := &file_media_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7672,7 +8138,7 @@ func (x *PollRemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollRemoteResponse.ProtoReflect.Descriptor instead.
 func (*PollRemoteResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{84}
+	return file_media_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *PollRemoteResponse) GetCommands() []*RemoteCommand {
@@ -7698,7 +8164,7 @@ type ReportRemoteStateRequest struct {
 
 func (x *ReportRemoteStateRequest) Reset() {
 	*x = ReportRemoteStateRequest{}
-	mi := &file_media_proto_msgTypes[85]
+	mi := &file_media_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7710,7 +8176,7 @@ func (x *ReportRemoteStateRequest) String() string {
 func (*ReportRemoteStateRequest) ProtoMessage() {}
 
 func (x *ReportRemoteStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[85]
+	mi := &file_media_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7723,7 +8189,7 @@ func (x *ReportRemoteStateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRemoteStateRequest.ProtoReflect.Descriptor instead.
 func (*ReportRemoteStateRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{85}
+	return file_media_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ReportRemoteStateRequest) GetState() *RemotePlayerState {
@@ -7741,7 +8207,7 @@ type ReportRemoteStateResponse struct {
 
 func (x *ReportRemoteStateResponse) Reset() {
 	*x = ReportRemoteStateResponse{}
-	mi := &file_media_proto_msgTypes[86]
+	mi := &file_media_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7753,7 +8219,7 @@ func (x *ReportRemoteStateResponse) String() string {
 func (*ReportRemoteStateResponse) ProtoMessage() {}
 
 func (x *ReportRemoteStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[86]
+	mi := &file_media_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7766,7 +8232,7 @@ func (x *ReportRemoteStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRemoteStateResponse.ProtoReflect.Descriptor instead.
 func (*ReportRemoteStateResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{86}
+	return file_media_proto_rawDescGZIP(), []int{95}
 }
 
 type ListRemoteTargetsRequest struct {
@@ -7777,7 +8243,7 @@ type ListRemoteTargetsRequest struct {
 
 func (x *ListRemoteTargetsRequest) Reset() {
 	*x = ListRemoteTargetsRequest{}
-	mi := &file_media_proto_msgTypes[87]
+	mi := &file_media_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7789,7 +8255,7 @@ func (x *ListRemoteTargetsRequest) String() string {
 func (*ListRemoteTargetsRequest) ProtoMessage() {}
 
 func (x *ListRemoteTargetsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[87]
+	mi := &file_media_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7802,7 +8268,7 @@ func (x *ListRemoteTargetsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRemoteTargetsRequest.ProtoReflect.Descriptor instead.
 func (*ListRemoteTargetsRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{87}
+	return file_media_proto_rawDescGZIP(), []int{96}
 }
 
 type ListRemoteTargetsResponse struct {
@@ -7816,7 +8282,7 @@ type ListRemoteTargetsResponse struct {
 
 func (x *ListRemoteTargetsResponse) Reset() {
 	*x = ListRemoteTargetsResponse{}
-	mi := &file_media_proto_msgTypes[88]
+	mi := &file_media_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7828,7 +8294,7 @@ func (x *ListRemoteTargetsResponse) String() string {
 func (*ListRemoteTargetsResponse) ProtoMessage() {}
 
 func (x *ListRemoteTargetsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[88]
+	mi := &file_media_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7841,7 +8307,7 @@ func (x *ListRemoteTargetsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRemoteTargetsResponse.ProtoReflect.Descriptor instead.
 func (*ListRemoteTargetsResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{88}
+	return file_media_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ListRemoteTargetsResponse) GetTargets() []*RemoteTarget {
@@ -7868,7 +8334,7 @@ type SendRemoteCommandRequest struct {
 
 func (x *SendRemoteCommandRequest) Reset() {
 	*x = SendRemoteCommandRequest{}
-	mi := &file_media_proto_msgTypes[89]
+	mi := &file_media_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7880,7 +8346,7 @@ func (x *SendRemoteCommandRequest) String() string {
 func (*SendRemoteCommandRequest) ProtoMessage() {}
 
 func (x *SendRemoteCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[89]
+	mi := &file_media_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7893,7 +8359,7 @@ func (x *SendRemoteCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRemoteCommandRequest.ProtoReflect.Descriptor instead.
 func (*SendRemoteCommandRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{89}
+	return file_media_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *SendRemoteCommandRequest) GetTargetDeviceId() string {
@@ -7922,7 +8388,7 @@ type SendRemoteCommandResponse struct {
 
 func (x *SendRemoteCommandResponse) Reset() {
 	*x = SendRemoteCommandResponse{}
-	mi := &file_media_proto_msgTypes[90]
+	mi := &file_media_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7934,7 +8400,7 @@ func (x *SendRemoteCommandResponse) String() string {
 func (*SendRemoteCommandResponse) ProtoMessage() {}
 
 func (x *SendRemoteCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[90]
+	mi := &file_media_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7947,7 +8413,7 @@ func (x *SendRemoteCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRemoteCommandResponse.ProtoReflect.Descriptor instead.
 func (*SendRemoteCommandResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{90}
+	return file_media_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *SendRemoteCommandResponse) GetDelivered() bool {
@@ -7973,7 +8439,7 @@ type RequestRemoteAccessRequest struct {
 
 func (x *RequestRemoteAccessRequest) Reset() {
 	*x = RequestRemoteAccessRequest{}
-	mi := &file_media_proto_msgTypes[91]
+	mi := &file_media_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7985,7 +8451,7 @@ func (x *RequestRemoteAccessRequest) String() string {
 func (*RequestRemoteAccessRequest) ProtoMessage() {}
 
 func (x *RequestRemoteAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[91]
+	mi := &file_media_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7998,7 +8464,7 @@ func (x *RequestRemoteAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestRemoteAccessRequest.ProtoReflect.Descriptor instead.
 func (*RequestRemoteAccessRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{91}
+	return file_media_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *RequestRemoteAccessRequest) GetTargetDeviceId() string {
@@ -8018,7 +8484,7 @@ type RequestRemoteAccessResponse struct {
 
 func (x *RequestRemoteAccessResponse) Reset() {
 	*x = RequestRemoteAccessResponse{}
-	mi := &file_media_proto_msgTypes[92]
+	mi := &file_media_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8030,7 +8496,7 @@ func (x *RequestRemoteAccessResponse) String() string {
 func (*RequestRemoteAccessResponse) ProtoMessage() {}
 
 func (x *RequestRemoteAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[92]
+	mi := &file_media_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8043,7 +8509,7 @@ func (x *RequestRemoteAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestRemoteAccessResponse.ProtoReflect.Descriptor instead.
 func (*RequestRemoteAccessResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{92}
+	return file_media_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *RequestRemoteAccessResponse) GetAccess() RemoteAccess {
@@ -8071,7 +8537,7 @@ type AnswerRemoteAccessRequest struct {
 
 func (x *AnswerRemoteAccessRequest) Reset() {
 	*x = AnswerRemoteAccessRequest{}
-	mi := &file_media_proto_msgTypes[93]
+	mi := &file_media_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8083,7 +8549,7 @@ func (x *AnswerRemoteAccessRequest) String() string {
 func (*AnswerRemoteAccessRequest) ProtoMessage() {}
 
 func (x *AnswerRemoteAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[93]
+	mi := &file_media_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8096,7 +8562,7 @@ func (x *AnswerRemoteAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerRemoteAccessRequest.ProtoReflect.Descriptor instead.
 func (*AnswerRemoteAccessRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{93}
+	return file_media_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *AnswerRemoteAccessRequest) GetFromDeviceId() string {
@@ -8121,7 +8587,7 @@ type AnswerRemoteAccessResponse struct {
 
 func (x *AnswerRemoteAccessResponse) Reset() {
 	*x = AnswerRemoteAccessResponse{}
-	mi := &file_media_proto_msgTypes[94]
+	mi := &file_media_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8133,7 +8599,7 @@ func (x *AnswerRemoteAccessResponse) String() string {
 func (*AnswerRemoteAccessResponse) ProtoMessage() {}
 
 func (x *AnswerRemoteAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[94]
+	mi := &file_media_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8146,7 +8612,7 @@ func (x *AnswerRemoteAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerRemoteAccessResponse.ProtoReflect.Descriptor instead.
 func (*AnswerRemoteAccessResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{94}
+	return file_media_proto_rawDescGZIP(), []int{103}
 }
 
 type WatchRemoteStateRequest struct {
@@ -8159,7 +8625,7 @@ type WatchRemoteStateRequest struct {
 
 func (x *WatchRemoteStateRequest) Reset() {
 	*x = WatchRemoteStateRequest{}
-	mi := &file_media_proto_msgTypes[95]
+	mi := &file_media_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8171,7 +8637,7 @@ func (x *WatchRemoteStateRequest) String() string {
 func (*WatchRemoteStateRequest) ProtoMessage() {}
 
 func (x *WatchRemoteStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[95]
+	mi := &file_media_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8184,7 +8650,7 @@ func (x *WatchRemoteStateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRemoteStateRequest.ProtoReflect.Descriptor instead.
 func (*WatchRemoteStateRequest) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{95}
+	return file_media_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *WatchRemoteStateRequest) GetTargetDeviceId() string {
@@ -8213,7 +8679,7 @@ type WatchRemoteStateResponse struct {
 
 func (x *WatchRemoteStateResponse) Reset() {
 	*x = WatchRemoteStateResponse{}
-	mi := &file_media_proto_msgTypes[96]
+	mi := &file_media_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8225,7 +8691,7 @@ func (x *WatchRemoteStateResponse) String() string {
 func (*WatchRemoteStateResponse) ProtoMessage() {}
 
 func (x *WatchRemoteStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_media_proto_msgTypes[96]
+	mi := &file_media_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8238,7 +8704,7 @@ func (x *WatchRemoteStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRemoteStateResponse.ProtoReflect.Descriptor instead.
 func (*WatchRemoteStateResponse) Descriptor() ([]byte, []int) {
-	return file_media_proto_rawDescGZIP(), []int{96}
+	return file_media_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *WatchRemoteStateResponse) GetState() *RemotePlayerState {
@@ -8827,6 +9293,33 @@ const file_media_proto_rawDesc = "" +
 	"\x04item\x18\x01 \x01(\v2\x14.mycelium.MyListItemR\x04item\x12\x17\n" +
 	"\ain_list\x18\x02 \x01(\bR\x06inList\"'\n" +
 	"\x15SetMyListItemResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xca\x01\n" +
+	"\bPlaylist\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\tplugin_id\x18\x02 \x01(\tR\bpluginId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1b\n" +
+	"\tcover_url\x18\x04 \x01(\tR\bcoverUrl\x12\x14\n" +
+	"\x05count\x18\x05 \x01(\x05R\x05count\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x06 \x01(\x03R\tupdatedAt\x12+\n" +
+	"\x05items\x18\a \x03(\v2\x15.mycelium.CatalogItemR\x05items\"/\n" +
+	"\x10PlaylistsRequest\x12\x1b\n" +
+	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\"E\n" +
+	"\x11PlaylistsResponse\x120\n" +
+	"\tplaylists\x18\x01 \x03(\v2\x12.mycelium.PlaylistR\tplaylists\"!\n" +
+	"\x0fPlaylistRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"b\n" +
+	"\x13SavePlaylistRequest\x12.\n" +
+	"\bplaylist\x18\x01 \x01(\v2\x12.mycelium.PlaylistR\bplaylist\x12\x1b\n" +
+	"\tset_items\x18\x02 \x01(\bR\bsetItems\"S\n" +
+	"\x14AddToPlaylistRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
+	"\x05items\x18\x02 \x03(\v2\x15.mycelium.CatalogItemR\x05items\"-\n" +
+	"\x15AddToPlaylistResponse\x12\x14\n" +
+	"\x05added\x18\x01 \x01(\x05R\x05added\"'\n" +
+	"\x15DeletePlaylistRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"(\n" +
+	"\x16DeletePlaylistResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\"\x14\n" +
 	"\x12NewEpisodesRequest\"\xf1\x02\n" +
 	"\n" +
@@ -9030,7 +9523,7 @@ const file_media_proto_rawDesc = "" +
 	"\rPluginService\x12\\\n" +
 	"\x11GetPluginSettings\x12\".mycelium.GetPluginSettingsRequest\x1a#.mycelium.GetPluginSettingsResponse\x12\\\n" +
 	"\x11SavePluginSetting\x12\".mycelium.SavePluginSettingRequest\x1a#.mycelium.SavePluginSettingResponse\x12S\n" +
-	"\x0eTriggerRefresh\x12\x1f.mycelium.TriggerRefreshRequest\x1a .mycelium.TriggerRefreshResponse2\xca\x13\n" +
+	"\x0eTriggerRefresh\x12\x1f.mycelium.TriggerRefreshRequest\x1a .mycelium.TriggerRefreshResponse2\xbb\x16\n" +
 	"\rMediaPipeline\x12A\n" +
 	"\n" +
 	"GetCatalog\x12\x18.mycelium.CatalogRequest\x1a\x19.mycelium.CatalogResponse\x12S\n" +
@@ -9057,7 +9550,12 @@ const file_media_proto_rawDesc = "" +
 	"\n" +
 	"WarmStream\x12\x1b.mycelium.WarmStreamRequest\x1a\x1c.mycelium.WarmStreamResponse\x12>\n" +
 	"\tGetMyList\x12\x17.mycelium.MyListRequest\x1a\x18.mycelium.MyListResponse\x12P\n" +
-	"\rSetMyListItem\x12\x1e.mycelium.SetMyListItemRequest\x1a\x1f.mycelium.SetMyListItemResponse\x12M\n" +
+	"\rSetMyListItem\x12\x1e.mycelium.SetMyListItemRequest\x1a\x1f.mycelium.SetMyListItemResponse\x12G\n" +
+	"\fGetPlaylists\x12\x1a.mycelium.PlaylistsRequest\x1a\x1b.mycelium.PlaylistsResponse\x12<\n" +
+	"\vGetPlaylist\x12\x19.mycelium.PlaylistRequest\x1a\x12.mycelium.Playlist\x12A\n" +
+	"\fSavePlaylist\x12\x1d.mycelium.SavePlaylistRequest\x1a\x12.mycelium.Playlist\x12P\n" +
+	"\rAddToPlaylist\x12\x1e.mycelium.AddToPlaylistRequest\x1a\x1f.mycelium.AddToPlaylistResponse\x12S\n" +
+	"\x0eDeletePlaylist\x12\x1f.mycelium.DeletePlaylistRequest\x1a .mycelium.DeletePlaylistResponse\x12M\n" +
 	"\x0eGetNewEpisodes\x12\x1c.mycelium.NewEpisodesRequest\x1a\x1d.mycelium.NewEpisodesResponse\x12D\n" +
 	"\vGetCalendar\x12\x19.mycelium.CalendarRequest\x1a\x1a.mycelium.CalendarResponse\x12G\n" +
 	"\n" +
@@ -9082,7 +9580,7 @@ func file_media_proto_rawDescGZIP() []byte {
 }
 
 var file_media_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_media_proto_msgTypes = make([]protoimpl.MessageInfo, 103)
+var file_media_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
 var file_media_proto_goTypes = []any{
 	(EpisodeNumbering)(0),               // 0: mycelium.EpisodeNumbering
 	(SeasonKind)(0),                     // 1: mycelium.SeasonKind
@@ -9160,50 +9658,59 @@ var file_media_proto_goTypes = []any{
 	(*MyListResponse)(nil),              // 73: mycelium.MyListResponse
 	(*SetMyListItemRequest)(nil),        // 74: mycelium.SetMyListItemRequest
 	(*SetMyListItemResponse)(nil),       // 75: mycelium.SetMyListItemResponse
-	(*NewEpisodesRequest)(nil),          // 76: mycelium.NewEpisodesRequest
-	(*NewEpisode)(nil),                  // 77: mycelium.NewEpisode
-	(*NewEpisodesResponse)(nil),         // 78: mycelium.NewEpisodesResponse
-	(*CalendarRequest)(nil),             // 79: mycelium.CalendarRequest
-	(*CalendarEntry)(nil),               // 80: mycelium.CalendarEntry
-	(*CalendarResponse)(nil),            // 81: mycelium.CalendarResponse
-	(*RemoteTrack)(nil),                 // 82: mycelium.RemoteTrack
-	(*RemotePlayerState)(nil),           // 83: mycelium.RemotePlayerState
-	(*RemotePlay)(nil),                  // 84: mycelium.RemotePlay
-	(*RemoteTarget)(nil),                // 85: mycelium.RemoteTarget
-	(*RemoteAccessRequest)(nil),         // 86: mycelium.RemoteAccessRequest
-	(*RemoteCommand)(nil),               // 87: mycelium.RemoteCommand
-	(*PollRemoteRequest)(nil),           // 88: mycelium.PollRemoteRequest
-	(*PollRemoteResponse)(nil),          // 89: mycelium.PollRemoteResponse
-	(*ReportRemoteStateRequest)(nil),    // 90: mycelium.ReportRemoteStateRequest
-	(*ReportRemoteStateResponse)(nil),   // 91: mycelium.ReportRemoteStateResponse
-	(*ListRemoteTargetsRequest)(nil),    // 92: mycelium.ListRemoteTargetsRequest
-	(*ListRemoteTargetsResponse)(nil),   // 93: mycelium.ListRemoteTargetsResponse
-	(*SendRemoteCommandRequest)(nil),    // 94: mycelium.SendRemoteCommandRequest
-	(*SendRemoteCommandResponse)(nil),   // 95: mycelium.SendRemoteCommandResponse
-	(*RequestRemoteAccessRequest)(nil),  // 96: mycelium.RequestRemoteAccessRequest
-	(*RequestRemoteAccessResponse)(nil), // 97: mycelium.RequestRemoteAccessResponse
-	(*AnswerRemoteAccessRequest)(nil),   // 98: mycelium.AnswerRemoteAccessRequest
-	(*AnswerRemoteAccessResponse)(nil),  // 99: mycelium.AnswerRemoteAccessResponse
-	(*WatchRemoteStateRequest)(nil),     // 100: mycelium.WatchRemoteStateRequest
-	(*WatchRemoteStateResponse)(nil),    // 101: mycelium.WatchRemoteStateResponse
-	nil,                                 // 102: mycelium.CatalogItem.ExtraEntry
-	nil,                                 // 103: mycelium.EpisodeInfo.ExtraEntry
-	nil,                                 // 104: mycelium.SearchRequest.FiltersEntry
-	nil,                                 // 105: mycelium.ResolveResponse.HttpHeadersEntry
-	nil,                                 // 106: mycelium.ResolveResponse.ExtraEntry
-	nil,                                 // 107: mycelium.MyListItem.ExtraEntry
+	(*Playlist)(nil),                    // 76: mycelium.Playlist
+	(*PlaylistsRequest)(nil),            // 77: mycelium.PlaylistsRequest
+	(*PlaylistsResponse)(nil),           // 78: mycelium.PlaylistsResponse
+	(*PlaylistRequest)(nil),             // 79: mycelium.PlaylistRequest
+	(*SavePlaylistRequest)(nil),         // 80: mycelium.SavePlaylistRequest
+	(*AddToPlaylistRequest)(nil),        // 81: mycelium.AddToPlaylistRequest
+	(*AddToPlaylistResponse)(nil),       // 82: mycelium.AddToPlaylistResponse
+	(*DeletePlaylistRequest)(nil),       // 83: mycelium.DeletePlaylistRequest
+	(*DeletePlaylistResponse)(nil),      // 84: mycelium.DeletePlaylistResponse
+	(*NewEpisodesRequest)(nil),          // 85: mycelium.NewEpisodesRequest
+	(*NewEpisode)(nil),                  // 86: mycelium.NewEpisode
+	(*NewEpisodesResponse)(nil),         // 87: mycelium.NewEpisodesResponse
+	(*CalendarRequest)(nil),             // 88: mycelium.CalendarRequest
+	(*CalendarEntry)(nil),               // 89: mycelium.CalendarEntry
+	(*CalendarResponse)(nil),            // 90: mycelium.CalendarResponse
+	(*RemoteTrack)(nil),                 // 91: mycelium.RemoteTrack
+	(*RemotePlayerState)(nil),           // 92: mycelium.RemotePlayerState
+	(*RemotePlay)(nil),                  // 93: mycelium.RemotePlay
+	(*RemoteTarget)(nil),                // 94: mycelium.RemoteTarget
+	(*RemoteAccessRequest)(nil),         // 95: mycelium.RemoteAccessRequest
+	(*RemoteCommand)(nil),               // 96: mycelium.RemoteCommand
+	(*PollRemoteRequest)(nil),           // 97: mycelium.PollRemoteRequest
+	(*PollRemoteResponse)(nil),          // 98: mycelium.PollRemoteResponse
+	(*ReportRemoteStateRequest)(nil),    // 99: mycelium.ReportRemoteStateRequest
+	(*ReportRemoteStateResponse)(nil),   // 100: mycelium.ReportRemoteStateResponse
+	(*ListRemoteTargetsRequest)(nil),    // 101: mycelium.ListRemoteTargetsRequest
+	(*ListRemoteTargetsResponse)(nil),   // 102: mycelium.ListRemoteTargetsResponse
+	(*SendRemoteCommandRequest)(nil),    // 103: mycelium.SendRemoteCommandRequest
+	(*SendRemoteCommandResponse)(nil),   // 104: mycelium.SendRemoteCommandResponse
+	(*RequestRemoteAccessRequest)(nil),  // 105: mycelium.RequestRemoteAccessRequest
+	(*RequestRemoteAccessResponse)(nil), // 106: mycelium.RequestRemoteAccessResponse
+	(*AnswerRemoteAccessRequest)(nil),   // 107: mycelium.AnswerRemoteAccessRequest
+	(*AnswerRemoteAccessResponse)(nil),  // 108: mycelium.AnswerRemoteAccessResponse
+	(*WatchRemoteStateRequest)(nil),     // 109: mycelium.WatchRemoteStateRequest
+	(*WatchRemoteStateResponse)(nil),    // 110: mycelium.WatchRemoteStateResponse
+	nil,                                 // 111: mycelium.CatalogItem.ExtraEntry
+	nil,                                 // 112: mycelium.EpisodeInfo.ExtraEntry
+	nil,                                 // 113: mycelium.SearchRequest.FiltersEntry
+	nil,                                 // 114: mycelium.ResolveResponse.HttpHeadersEntry
+	nil,                                 // 115: mycelium.ResolveResponse.ExtraEntry
+	nil,                                 // 116: mycelium.MyListItem.ExtraEntry
 }
 var file_media_proto_depIdxs = []int32{
-	102, // 0: mycelium.CatalogItem.extra:type_name -> mycelium.CatalogItem.ExtraEntry
+	111, // 0: mycelium.CatalogItem.extra:type_name -> mycelium.CatalogItem.ExtraEntry
 	6,   // 1: mycelium.CatalogItem.logo_meta:type_name -> mycelium.LogoMeta
 	0,   // 2: mycelium.CatalogItem.episode_numbering:type_name -> mycelium.EpisodeNumbering
-	103, // 3: mycelium.EpisodeInfo.extra:type_name -> mycelium.EpisodeInfo.ExtraEntry
+	112, // 3: mycelium.EpisodeInfo.extra:type_name -> mycelium.EpisodeInfo.ExtraEntry
 	0,   // 4: mycelium.EpisodeInfo.episode_numbering:type_name -> mycelium.EpisodeNumbering
 	1,   // 5: mycelium.SeasonInfo.kind:type_name -> mycelium.SeasonKind
 	5,   // 6: mycelium.CatalogResponse.items:type_name -> mycelium.CatalogItem
 	12,  // 7: mycelium.SearchFilter.options:type_name -> mycelium.FilterOption
 	11,  // 8: mycelium.SearchFiltersResponse.filters:type_name -> mycelium.SearchFilter
-	104, // 9: mycelium.SearchRequest.filters:type_name -> mycelium.SearchRequest.FiltersEntry
+	113, // 9: mycelium.SearchRequest.filters:type_name -> mycelium.SearchRequest.FiltersEntry
 	5,   // 10: mycelium.SearchResponse.items:type_name -> mycelium.CatalogItem
 	6,   // 11: mycelium.MovieDetails.logo_meta:type_name -> mycelium.LogoMeta
 	0,   // 12: mycelium.LatestEpisode.episode_numbering:type_name -> mycelium.EpisodeNumbering
@@ -9223,8 +9730,8 @@ var file_media_proto_depIdxs = []int32{
 	5,   // 26: mycelium.BrowseResponse.items:type_name -> mycelium.CatalogItem
 	7,   // 27: mycelium.BrowseResponse.episodes:type_name -> mycelium.EpisodeInfo
 	29,  // 28: mycelium.StreamsResponse.sources:type_name -> mycelium.StreamSource
-	105, // 29: mycelium.ResolveResponse.http_headers:type_name -> mycelium.ResolveResponse.HttpHeadersEntry
-	106, // 30: mycelium.ResolveResponse.extra:type_name -> mycelium.ResolveResponse.ExtraEntry
+	114, // 29: mycelium.ResolveResponse.http_headers:type_name -> mycelium.ResolveResponse.HttpHeadersEntry
+	115, // 30: mycelium.ResolveResponse.extra:type_name -> mycelium.ResolveResponse.ExtraEntry
 	34,  // 31: mycelium.ResolveStreamEvent.progress:type_name -> mycelium.ResolveProgress
 	33,  // 32: mycelium.ResolveStreamEvent.result:type_name -> mycelium.ResolveResponse
 	0,   // 33: mycelium.ProgressRequest.episode_numbering:type_name -> mycelium.EpisodeNumbering
@@ -9242,105 +9749,119 @@ var file_media_proto_depIdxs = []int32{
 	66,  // 45: mycelium.CreateDownloadsResponse.downloads:type_name -> mycelium.DownloadInfo
 	0,   // 46: mycelium.DownloadInfo.episode_numbering:type_name -> mycelium.EpisodeNumbering
 	66,  // 47: mycelium.ListDownloadsResponse.downloads:type_name -> mycelium.DownloadInfo
-	107, // 48: mycelium.MyListItem.extra:type_name -> mycelium.MyListItem.ExtraEntry
+	116, // 48: mycelium.MyListItem.extra:type_name -> mycelium.MyListItem.ExtraEntry
 	6,   // 49: mycelium.MyListItem.logo_meta:type_name -> mycelium.LogoMeta
 	71,  // 50: mycelium.MyListResponse.items:type_name -> mycelium.MyListItem
 	71,  // 51: mycelium.SetMyListItemRequest.item:type_name -> mycelium.MyListItem
-	5,   // 52: mycelium.NewEpisode.item:type_name -> mycelium.CatalogItem
-	0,   // 53: mycelium.NewEpisode.episode_numbering:type_name -> mycelium.EpisodeNumbering
-	77,  // 54: mycelium.NewEpisodesResponse.items:type_name -> mycelium.NewEpisode
-	5,   // 55: mycelium.CalendarEntry.item:type_name -> mycelium.CatalogItem
-	80,  // 56: mycelium.CalendarResponse.entries:type_name -> mycelium.CalendarEntry
-	4,   // 57: mycelium.RemotePlayerState.phase:type_name -> mycelium.RemotePlayerState.Phase
-	0,   // 58: mycelium.RemotePlayerState.episode_numbering:type_name -> mycelium.EpisodeNumbering
-	82,  // 59: mycelium.RemotePlayerState.audio:type_name -> mycelium.RemoteTrack
-	82,  // 60: mycelium.RemotePlayerState.subtitles:type_name -> mycelium.RemoteTrack
-	83,  // 61: mycelium.RemoteTarget.state:type_name -> mycelium.RemotePlayerState
-	2,   // 62: mycelium.RemoteTarget.access:type_name -> mycelium.RemoteAccess
-	84,  // 63: mycelium.RemoteCommand.play:type_name -> mycelium.RemotePlay
-	3,   // 64: mycelium.RemoteCommand.action:type_name -> mycelium.RemoteAction
-	86,  // 65: mycelium.RemoteCommand.access_request:type_name -> mycelium.RemoteAccessRequest
-	83,  // 66: mycelium.PollRemoteRequest.state:type_name -> mycelium.RemotePlayerState
-	87,  // 67: mycelium.PollRemoteResponse.commands:type_name -> mycelium.RemoteCommand
-	83,  // 68: mycelium.ReportRemoteStateRequest.state:type_name -> mycelium.RemotePlayerState
-	85,  // 69: mycelium.ListRemoteTargetsResponse.targets:type_name -> mycelium.RemoteTarget
-	87,  // 70: mycelium.SendRemoteCommandRequest.command:type_name -> mycelium.RemoteCommand
-	2,   // 71: mycelium.RequestRemoteAccessResponse.access:type_name -> mycelium.RemoteAccess
-	83,  // 72: mycelium.WatchRemoteStateResponse.state:type_name -> mycelium.RemotePlayerState
-	2,   // 73: mycelium.WatchRemoteStateResponse.access:type_name -> mycelium.RemoteAccess
-	52,  // 74: mycelium.PluginService.GetPluginSettings:input_type -> mycelium.GetPluginSettingsRequest
-	54,  // 75: mycelium.PluginService.SavePluginSetting:input_type -> mycelium.SavePluginSettingRequest
-	56,  // 76: mycelium.PluginService.TriggerRefresh:input_type -> mycelium.TriggerRefreshRequest
-	9,   // 77: mycelium.MediaPipeline.GetCatalog:input_type -> mycelium.CatalogRequest
-	13,  // 78: mycelium.MediaPipeline.GetSearchFilters:input_type -> mycelium.SearchFiltersRequest
-	15,  // 79: mycelium.MediaPipeline.Search:input_type -> mycelium.SearchRequest
-	17,  // 80: mycelium.MediaPipeline.GetDetails:input_type -> mycelium.DetailsRequest
-	27,  // 81: mycelium.MediaPipeline.Browse:input_type -> mycelium.BrowseRequest
-	30,  // 82: mycelium.MediaPipeline.GetStreams:input_type -> mycelium.StreamsRequest
-	32,  // 83: mycelium.MediaPipeline.ResolveStream:input_type -> mycelium.ResolveRequest
-	36,  // 84: mycelium.MediaPipeline.UpdateProgress:input_type -> mycelium.ProgressRequest
-	42,  // 85: mycelium.MediaPipeline.DeleteProgress:input_type -> mycelium.DeleteProgressRequest
-	45,  // 86: mycelium.MediaPipeline.GetContinueWatching:input_type -> mycelium.ContinueWatchingRequest
-	47,  // 87: mycelium.MediaPipeline.ListPlugins:input_type -> mycelium.PluginListRequest
-	58,  // 88: mycelium.MediaPipeline.GetDownloadOptions:input_type -> mycelium.DownloadOptionsRequest
-	62,  // 89: mycelium.MediaPipeline.CreateDownload:input_type -> mycelium.CreateDownloadRequest
-	67,  // 90: mycelium.MediaPipeline.ListDownloads:input_type -> mycelium.ListDownloadsRequest
-	69,  // 91: mycelium.MediaPipeline.CancelDownload:input_type -> mycelium.DownloadIdRequest
-	69,  // 92: mycelium.MediaPipeline.DeleteDownload:input_type -> mycelium.DownloadIdRequest
-	64,  // 93: mycelium.MediaPipeline.CreateDownloads:input_type -> mycelium.CreateDownloadsRequest
-	69,  // 94: mycelium.MediaPipeline.AckDownloadFetched:input_type -> mycelium.DownloadIdRequest
-	38,  // 95: mycelium.MediaPipeline.ReleasePlayback:input_type -> mycelium.ReleasePlaybackRequest
-	40,  // 96: mycelium.MediaPipeline.WarmStream:input_type -> mycelium.WarmStreamRequest
-	72,  // 97: mycelium.MediaPipeline.GetMyList:input_type -> mycelium.MyListRequest
-	74,  // 98: mycelium.MediaPipeline.SetMyListItem:input_type -> mycelium.SetMyListItemRequest
-	76,  // 99: mycelium.MediaPipeline.GetNewEpisodes:input_type -> mycelium.NewEpisodesRequest
-	79,  // 100: mycelium.MediaPipeline.GetCalendar:input_type -> mycelium.CalendarRequest
-	88,  // 101: mycelium.MediaPipeline.PollRemote:input_type -> mycelium.PollRemoteRequest
-	90,  // 102: mycelium.MediaPipeline.ReportRemoteState:input_type -> mycelium.ReportRemoteStateRequest
-	92,  // 103: mycelium.MediaPipeline.ListRemoteTargets:input_type -> mycelium.ListRemoteTargetsRequest
-	94,  // 104: mycelium.MediaPipeline.SendRemoteCommand:input_type -> mycelium.SendRemoteCommandRequest
-	100, // 105: mycelium.MediaPipeline.WatchRemoteState:input_type -> mycelium.WatchRemoteStateRequest
-	96,  // 106: mycelium.MediaPipeline.RequestRemoteAccess:input_type -> mycelium.RequestRemoteAccessRequest
-	98,  // 107: mycelium.MediaPipeline.AnswerRemoteAccess:input_type -> mycelium.AnswerRemoteAccessRequest
-	53,  // 108: mycelium.PluginService.GetPluginSettings:output_type -> mycelium.GetPluginSettingsResponse
-	55,  // 109: mycelium.PluginService.SavePluginSetting:output_type -> mycelium.SavePluginSettingResponse
-	57,  // 110: mycelium.PluginService.TriggerRefresh:output_type -> mycelium.TriggerRefreshResponse
-	10,  // 111: mycelium.MediaPipeline.GetCatalog:output_type -> mycelium.CatalogResponse
-	14,  // 112: mycelium.MediaPipeline.GetSearchFilters:output_type -> mycelium.SearchFiltersResponse
-	16,  // 113: mycelium.MediaPipeline.Search:output_type -> mycelium.SearchResponse
-	26,  // 114: mycelium.MediaPipeline.GetDetails:output_type -> mycelium.DetailsResponse
-	28,  // 115: mycelium.MediaPipeline.Browse:output_type -> mycelium.BrowseResponse
-	31,  // 116: mycelium.MediaPipeline.GetStreams:output_type -> mycelium.StreamsResponse
-	35,  // 117: mycelium.MediaPipeline.ResolveStream:output_type -> mycelium.ResolveStreamEvent
-	37,  // 118: mycelium.MediaPipeline.UpdateProgress:output_type -> mycelium.ProgressResponse
-	43,  // 119: mycelium.MediaPipeline.DeleteProgress:output_type -> mycelium.DeleteProgressResponse
-	46,  // 120: mycelium.MediaPipeline.GetContinueWatching:output_type -> mycelium.ContinueWatchingResponse
-	50,  // 121: mycelium.MediaPipeline.ListPlugins:output_type -> mycelium.PluginListResponse
-	61,  // 122: mycelium.MediaPipeline.GetDownloadOptions:output_type -> mycelium.DownloadOptionsResponse
-	66,  // 123: mycelium.MediaPipeline.CreateDownload:output_type -> mycelium.DownloadInfo
-	68,  // 124: mycelium.MediaPipeline.ListDownloads:output_type -> mycelium.ListDownloadsResponse
-	70,  // 125: mycelium.MediaPipeline.CancelDownload:output_type -> mycelium.DownloadActionResponse
-	70,  // 126: mycelium.MediaPipeline.DeleteDownload:output_type -> mycelium.DownloadActionResponse
-	65,  // 127: mycelium.MediaPipeline.CreateDownloads:output_type -> mycelium.CreateDownloadsResponse
-	70,  // 128: mycelium.MediaPipeline.AckDownloadFetched:output_type -> mycelium.DownloadActionResponse
-	39,  // 129: mycelium.MediaPipeline.ReleasePlayback:output_type -> mycelium.ReleasePlaybackResponse
-	41,  // 130: mycelium.MediaPipeline.WarmStream:output_type -> mycelium.WarmStreamResponse
-	73,  // 131: mycelium.MediaPipeline.GetMyList:output_type -> mycelium.MyListResponse
-	75,  // 132: mycelium.MediaPipeline.SetMyListItem:output_type -> mycelium.SetMyListItemResponse
-	78,  // 133: mycelium.MediaPipeline.GetNewEpisodes:output_type -> mycelium.NewEpisodesResponse
-	81,  // 134: mycelium.MediaPipeline.GetCalendar:output_type -> mycelium.CalendarResponse
-	89,  // 135: mycelium.MediaPipeline.PollRemote:output_type -> mycelium.PollRemoteResponse
-	91,  // 136: mycelium.MediaPipeline.ReportRemoteState:output_type -> mycelium.ReportRemoteStateResponse
-	93,  // 137: mycelium.MediaPipeline.ListRemoteTargets:output_type -> mycelium.ListRemoteTargetsResponse
-	95,  // 138: mycelium.MediaPipeline.SendRemoteCommand:output_type -> mycelium.SendRemoteCommandResponse
-	101, // 139: mycelium.MediaPipeline.WatchRemoteState:output_type -> mycelium.WatchRemoteStateResponse
-	97,  // 140: mycelium.MediaPipeline.RequestRemoteAccess:output_type -> mycelium.RequestRemoteAccessResponse
-	99,  // 141: mycelium.MediaPipeline.AnswerRemoteAccess:output_type -> mycelium.AnswerRemoteAccessResponse
-	108, // [108:142] is the sub-list for method output_type
-	74,  // [74:108] is the sub-list for method input_type
-	74,  // [74:74] is the sub-list for extension type_name
-	74,  // [74:74] is the sub-list for extension extendee
-	0,   // [0:74] is the sub-list for field type_name
+	5,   // 52: mycelium.Playlist.items:type_name -> mycelium.CatalogItem
+	76,  // 53: mycelium.PlaylistsResponse.playlists:type_name -> mycelium.Playlist
+	76,  // 54: mycelium.SavePlaylistRequest.playlist:type_name -> mycelium.Playlist
+	5,   // 55: mycelium.AddToPlaylistRequest.items:type_name -> mycelium.CatalogItem
+	5,   // 56: mycelium.NewEpisode.item:type_name -> mycelium.CatalogItem
+	0,   // 57: mycelium.NewEpisode.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	86,  // 58: mycelium.NewEpisodesResponse.items:type_name -> mycelium.NewEpisode
+	5,   // 59: mycelium.CalendarEntry.item:type_name -> mycelium.CatalogItem
+	89,  // 60: mycelium.CalendarResponse.entries:type_name -> mycelium.CalendarEntry
+	4,   // 61: mycelium.RemotePlayerState.phase:type_name -> mycelium.RemotePlayerState.Phase
+	0,   // 62: mycelium.RemotePlayerState.episode_numbering:type_name -> mycelium.EpisodeNumbering
+	91,  // 63: mycelium.RemotePlayerState.audio:type_name -> mycelium.RemoteTrack
+	91,  // 64: mycelium.RemotePlayerState.subtitles:type_name -> mycelium.RemoteTrack
+	92,  // 65: mycelium.RemoteTarget.state:type_name -> mycelium.RemotePlayerState
+	2,   // 66: mycelium.RemoteTarget.access:type_name -> mycelium.RemoteAccess
+	93,  // 67: mycelium.RemoteCommand.play:type_name -> mycelium.RemotePlay
+	3,   // 68: mycelium.RemoteCommand.action:type_name -> mycelium.RemoteAction
+	95,  // 69: mycelium.RemoteCommand.access_request:type_name -> mycelium.RemoteAccessRequest
+	92,  // 70: mycelium.PollRemoteRequest.state:type_name -> mycelium.RemotePlayerState
+	96,  // 71: mycelium.PollRemoteResponse.commands:type_name -> mycelium.RemoteCommand
+	92,  // 72: mycelium.ReportRemoteStateRequest.state:type_name -> mycelium.RemotePlayerState
+	94,  // 73: mycelium.ListRemoteTargetsResponse.targets:type_name -> mycelium.RemoteTarget
+	96,  // 74: mycelium.SendRemoteCommandRequest.command:type_name -> mycelium.RemoteCommand
+	2,   // 75: mycelium.RequestRemoteAccessResponse.access:type_name -> mycelium.RemoteAccess
+	92,  // 76: mycelium.WatchRemoteStateResponse.state:type_name -> mycelium.RemotePlayerState
+	2,   // 77: mycelium.WatchRemoteStateResponse.access:type_name -> mycelium.RemoteAccess
+	52,  // 78: mycelium.PluginService.GetPluginSettings:input_type -> mycelium.GetPluginSettingsRequest
+	54,  // 79: mycelium.PluginService.SavePluginSetting:input_type -> mycelium.SavePluginSettingRequest
+	56,  // 80: mycelium.PluginService.TriggerRefresh:input_type -> mycelium.TriggerRefreshRequest
+	9,   // 81: mycelium.MediaPipeline.GetCatalog:input_type -> mycelium.CatalogRequest
+	13,  // 82: mycelium.MediaPipeline.GetSearchFilters:input_type -> mycelium.SearchFiltersRequest
+	15,  // 83: mycelium.MediaPipeline.Search:input_type -> mycelium.SearchRequest
+	17,  // 84: mycelium.MediaPipeline.GetDetails:input_type -> mycelium.DetailsRequest
+	27,  // 85: mycelium.MediaPipeline.Browse:input_type -> mycelium.BrowseRequest
+	30,  // 86: mycelium.MediaPipeline.GetStreams:input_type -> mycelium.StreamsRequest
+	32,  // 87: mycelium.MediaPipeline.ResolveStream:input_type -> mycelium.ResolveRequest
+	36,  // 88: mycelium.MediaPipeline.UpdateProgress:input_type -> mycelium.ProgressRequest
+	42,  // 89: mycelium.MediaPipeline.DeleteProgress:input_type -> mycelium.DeleteProgressRequest
+	45,  // 90: mycelium.MediaPipeline.GetContinueWatching:input_type -> mycelium.ContinueWatchingRequest
+	47,  // 91: mycelium.MediaPipeline.ListPlugins:input_type -> mycelium.PluginListRequest
+	58,  // 92: mycelium.MediaPipeline.GetDownloadOptions:input_type -> mycelium.DownloadOptionsRequest
+	62,  // 93: mycelium.MediaPipeline.CreateDownload:input_type -> mycelium.CreateDownloadRequest
+	67,  // 94: mycelium.MediaPipeline.ListDownloads:input_type -> mycelium.ListDownloadsRequest
+	69,  // 95: mycelium.MediaPipeline.CancelDownload:input_type -> mycelium.DownloadIdRequest
+	69,  // 96: mycelium.MediaPipeline.DeleteDownload:input_type -> mycelium.DownloadIdRequest
+	64,  // 97: mycelium.MediaPipeline.CreateDownloads:input_type -> mycelium.CreateDownloadsRequest
+	69,  // 98: mycelium.MediaPipeline.AckDownloadFetched:input_type -> mycelium.DownloadIdRequest
+	38,  // 99: mycelium.MediaPipeline.ReleasePlayback:input_type -> mycelium.ReleasePlaybackRequest
+	40,  // 100: mycelium.MediaPipeline.WarmStream:input_type -> mycelium.WarmStreamRequest
+	72,  // 101: mycelium.MediaPipeline.GetMyList:input_type -> mycelium.MyListRequest
+	74,  // 102: mycelium.MediaPipeline.SetMyListItem:input_type -> mycelium.SetMyListItemRequest
+	77,  // 103: mycelium.MediaPipeline.GetPlaylists:input_type -> mycelium.PlaylistsRequest
+	79,  // 104: mycelium.MediaPipeline.GetPlaylist:input_type -> mycelium.PlaylistRequest
+	80,  // 105: mycelium.MediaPipeline.SavePlaylist:input_type -> mycelium.SavePlaylistRequest
+	81,  // 106: mycelium.MediaPipeline.AddToPlaylist:input_type -> mycelium.AddToPlaylistRequest
+	83,  // 107: mycelium.MediaPipeline.DeletePlaylist:input_type -> mycelium.DeletePlaylistRequest
+	85,  // 108: mycelium.MediaPipeline.GetNewEpisodes:input_type -> mycelium.NewEpisodesRequest
+	88,  // 109: mycelium.MediaPipeline.GetCalendar:input_type -> mycelium.CalendarRequest
+	97,  // 110: mycelium.MediaPipeline.PollRemote:input_type -> mycelium.PollRemoteRequest
+	99,  // 111: mycelium.MediaPipeline.ReportRemoteState:input_type -> mycelium.ReportRemoteStateRequest
+	101, // 112: mycelium.MediaPipeline.ListRemoteTargets:input_type -> mycelium.ListRemoteTargetsRequest
+	103, // 113: mycelium.MediaPipeline.SendRemoteCommand:input_type -> mycelium.SendRemoteCommandRequest
+	109, // 114: mycelium.MediaPipeline.WatchRemoteState:input_type -> mycelium.WatchRemoteStateRequest
+	105, // 115: mycelium.MediaPipeline.RequestRemoteAccess:input_type -> mycelium.RequestRemoteAccessRequest
+	107, // 116: mycelium.MediaPipeline.AnswerRemoteAccess:input_type -> mycelium.AnswerRemoteAccessRequest
+	53,  // 117: mycelium.PluginService.GetPluginSettings:output_type -> mycelium.GetPluginSettingsResponse
+	55,  // 118: mycelium.PluginService.SavePluginSetting:output_type -> mycelium.SavePluginSettingResponse
+	57,  // 119: mycelium.PluginService.TriggerRefresh:output_type -> mycelium.TriggerRefreshResponse
+	10,  // 120: mycelium.MediaPipeline.GetCatalog:output_type -> mycelium.CatalogResponse
+	14,  // 121: mycelium.MediaPipeline.GetSearchFilters:output_type -> mycelium.SearchFiltersResponse
+	16,  // 122: mycelium.MediaPipeline.Search:output_type -> mycelium.SearchResponse
+	26,  // 123: mycelium.MediaPipeline.GetDetails:output_type -> mycelium.DetailsResponse
+	28,  // 124: mycelium.MediaPipeline.Browse:output_type -> mycelium.BrowseResponse
+	31,  // 125: mycelium.MediaPipeline.GetStreams:output_type -> mycelium.StreamsResponse
+	35,  // 126: mycelium.MediaPipeline.ResolveStream:output_type -> mycelium.ResolveStreamEvent
+	37,  // 127: mycelium.MediaPipeline.UpdateProgress:output_type -> mycelium.ProgressResponse
+	43,  // 128: mycelium.MediaPipeline.DeleteProgress:output_type -> mycelium.DeleteProgressResponse
+	46,  // 129: mycelium.MediaPipeline.GetContinueWatching:output_type -> mycelium.ContinueWatchingResponse
+	50,  // 130: mycelium.MediaPipeline.ListPlugins:output_type -> mycelium.PluginListResponse
+	61,  // 131: mycelium.MediaPipeline.GetDownloadOptions:output_type -> mycelium.DownloadOptionsResponse
+	66,  // 132: mycelium.MediaPipeline.CreateDownload:output_type -> mycelium.DownloadInfo
+	68,  // 133: mycelium.MediaPipeline.ListDownloads:output_type -> mycelium.ListDownloadsResponse
+	70,  // 134: mycelium.MediaPipeline.CancelDownload:output_type -> mycelium.DownloadActionResponse
+	70,  // 135: mycelium.MediaPipeline.DeleteDownload:output_type -> mycelium.DownloadActionResponse
+	65,  // 136: mycelium.MediaPipeline.CreateDownloads:output_type -> mycelium.CreateDownloadsResponse
+	70,  // 137: mycelium.MediaPipeline.AckDownloadFetched:output_type -> mycelium.DownloadActionResponse
+	39,  // 138: mycelium.MediaPipeline.ReleasePlayback:output_type -> mycelium.ReleasePlaybackResponse
+	41,  // 139: mycelium.MediaPipeline.WarmStream:output_type -> mycelium.WarmStreamResponse
+	73,  // 140: mycelium.MediaPipeline.GetMyList:output_type -> mycelium.MyListResponse
+	75,  // 141: mycelium.MediaPipeline.SetMyListItem:output_type -> mycelium.SetMyListItemResponse
+	78,  // 142: mycelium.MediaPipeline.GetPlaylists:output_type -> mycelium.PlaylistsResponse
+	76,  // 143: mycelium.MediaPipeline.GetPlaylist:output_type -> mycelium.Playlist
+	76,  // 144: mycelium.MediaPipeline.SavePlaylist:output_type -> mycelium.Playlist
+	82,  // 145: mycelium.MediaPipeline.AddToPlaylist:output_type -> mycelium.AddToPlaylistResponse
+	84,  // 146: mycelium.MediaPipeline.DeletePlaylist:output_type -> mycelium.DeletePlaylistResponse
+	87,  // 147: mycelium.MediaPipeline.GetNewEpisodes:output_type -> mycelium.NewEpisodesResponse
+	90,  // 148: mycelium.MediaPipeline.GetCalendar:output_type -> mycelium.CalendarResponse
+	98,  // 149: mycelium.MediaPipeline.PollRemote:output_type -> mycelium.PollRemoteResponse
+	100, // 150: mycelium.MediaPipeline.ReportRemoteState:output_type -> mycelium.ReportRemoteStateResponse
+	102, // 151: mycelium.MediaPipeline.ListRemoteTargets:output_type -> mycelium.ListRemoteTargetsResponse
+	104, // 152: mycelium.MediaPipeline.SendRemoteCommand:output_type -> mycelium.SendRemoteCommandResponse
+	110, // 153: mycelium.MediaPipeline.WatchRemoteState:output_type -> mycelium.WatchRemoteStateResponse
+	106, // 154: mycelium.MediaPipeline.RequestRemoteAccess:output_type -> mycelium.RequestRemoteAccessResponse
+	108, // 155: mycelium.MediaPipeline.AnswerRemoteAccess:output_type -> mycelium.AnswerRemoteAccessResponse
+	117, // [117:156] is the sub-list for method output_type
+	78,  // [78:117] is the sub-list for method input_type
+	78,  // [78:78] is the sub-list for extension type_name
+	78,  // [78:78] is the sub-list for extension extendee
+	0,   // [0:78] is the sub-list for field type_name
 }
 
 func init() { file_media_proto_init() }
@@ -9361,7 +9882,7 @@ func file_media_proto_init() {
 		(*ResolveStreamEvent_Progress)(nil),
 		(*ResolveStreamEvent_Result)(nil),
 	}
-	file_media_proto_msgTypes[82].OneofWrappers = []any{
+	file_media_proto_msgTypes[91].OneofWrappers = []any{
 		(*RemoteCommand_Play)(nil),
 		(*RemoteCommand_Action)(nil),
 		(*RemoteCommand_SeekTo)(nil),
@@ -9377,7 +9898,7 @@ func file_media_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_media_proto_rawDesc), len(file_media_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   103,
+			NumMessages:   112,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

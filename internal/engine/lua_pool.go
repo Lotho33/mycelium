@@ -434,11 +434,12 @@ func (p *LuaPool) newState() (*lua.LState, error) {
 		return names
 	}
 	// Shared modules first; plugin modules with the same name override them.
+	var modules []string
 	for _, dir := range p.sharedDirs {
-		preloadDir(dir, false)
+		modules = append(modules, preloadDir(dir, false)...)
 	}
 	// Plugin-specific modules.
-	modules := preloadDir(filepath.Dir(p.script), true)
+	modules = append(modules, preloadDir(filepath.Dir(p.script), true)...)
 	src, err := os.ReadFile(p.script)
 	if err != nil {
 		L.Close()

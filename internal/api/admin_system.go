@@ -90,7 +90,16 @@ func getCoreResources(w http.ResponseWriter, r *http.Request) {
 func getPluginsInfo(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{}
 
-	for _, mf := range engine.LuaPlugins.GetMeta() {
+	metas := engine.LuaPlugins.GetMeta()
+	// The dashboard renders this every SSE tick: read every plugin's status in
+	// one MGET instead of two GETs per plugin (as ListPlugins does).
+	ids := make([]string, 0, len(metas))
+	for _, mf := range metas {
+		ids = append(ids, mf.ID)
+	}
+	runtimeStatuses := engine.LuaPlugins.GetStatusBatch(ids)
+
+	for _, mf := range metas {
 		runState := engine.LuaPlugins.RunStateOf(mf.ID)
 		missingRequired := engine.LuaPlugins.MissingRequiredSettings(mf.ID)
 		isActive := runState == engine.RunStateRunning
@@ -134,7 +143,7 @@ func getPluginsInfo(w http.ResponseWriter, r *http.Request) {
 		}[runState]
 
 		catalogs := mf.Exposes.Catalogs
-		runtimeStatus := engine.LuaPlugins.GetStatus(mf.ID)
+		runtimeStatus := runtimeStatuses[mf.ID]
 		result[mf.ID] = map[string]any{
 			"plugin_name":      mf.Name,
 			"plugin_type":      "lua",

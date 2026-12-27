@@ -322,13 +322,19 @@ func (p *luaPipelineProvider) GetStreams(ctx context.Context, mediaID string) ([
 }
 
 func (p *luaPipelineProvider) ResolveStream(ctx context.Context, streamID string, onProgress engine.ProgressFunc) (*ResolvedStream, error) {
+	ctx, profileUsed := engine.WithProfileUse(ctx)
+	ctx, deviceUsed := engine.WithDeviceUse(ctx)
 	b, err := engine.LuaPlugins.CallEntrypointJSONWithProgressCtx(ctx, p.id, engine.EPResolveStream, map[string]any{
 		"stream_id": streamID,
 	}, profileIDFromCtx(ctx), onProgress)
 	if err != nil {
 		return nil, err
 	}
-	return parseLuaResolved(b)
+	rs, err := parseLuaResolved(b)
+	if rs != nil {
+		rs.PerProfile, rs.PerDevice = profileUsed.Load(), deviceUsed.Load()
+	}
+	return rs, err
 }
 
 // warmResolveAcquireWait is how long a warm waits for a free Lua state
@@ -555,6 +561,23 @@ type luaMeta struct {
 	AudioURL string `json:"audio_url"`
 }
 
+// audioDuration is a song's or podcast episode's length as the contract wants
+// it ("3:45", "1:02:05"): duration_str when the plugin wrote one, else its
+// duration in seconds. Empty when unknown.
+func (lm luaMeta) audioDuration() string {
+	if lm.VideoDuration != "" {
+		return lm.VideoDuration
+	}
+	s := lm.Duration
+	if s <= 0 {
+		return ""
+	}
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
 // populateDetails fills the typed details field of resp from a luaMeta.
 
 func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
@@ -665,6 +688,7 @@ func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
 			Artist:      lm.Artist,
 			Album:       lm.Album,
 			AlbumArtUrl: lm.AlbumArtURL,
+			Duration:    lm.audioDuration(),
 			TrackNumber: lm.TrackNumber,
 			DiscNumber:  lm.DiscNumber,
 			Released:    lm.Released,
@@ -677,6 +701,7 @@ func populateDetails(resp *gen.DetailsResponse, lm luaMeta) {
 			ShowName:      lm.ShowName,
 			Author:        lm.Author,
 			PublishedAt:   lm.PublishedAt,
+			Duration:      lm.audioDuration(),
 			EpisodeNumber: lm.EpisodeNumber,
 			SeasonNumber:  lm.SeasonNumber,
 			AudioUrl:      lm.AudioURL,

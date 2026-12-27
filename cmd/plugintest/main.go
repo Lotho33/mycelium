@@ -138,6 +138,11 @@ func runFile(dir, file string, sets []string) error {
 		return fmt.Errorf("caricamento del plugin: %w", err)
 	}
 	defer L.Close()
+	// Gli indici e i rate limiter sono store globali del processo keyed
+	// sull'id del plugin: senza questo il file successivo avrebbe ancora i
+	// loro stati. Dopo la run, così init.lua (che ricorre a ogni file) può
+	// rifare al caricamento ciò che serve.
+	defer engine.ResetPluginState(id)
 	for _, kv := range sets {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {

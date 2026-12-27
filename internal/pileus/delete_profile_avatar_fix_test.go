@@ -30,7 +30,7 @@ func setupDeleteProfileTestDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(testPinSchema + managers.MyListSchema); err != nil {
+	if _, err := db.Exec(testPinSchema + managers.MyListSchema + managers.PlaylistsSchema + newEpWatchHistory); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(

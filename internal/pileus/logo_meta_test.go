@@ -1,6 +1,7 @@
 package pileus
 
 import (
+	"context"
 	"testing"
 
 	gen "github.com/Lotho33/stipes-sdk/sdk/gen"
@@ -9,7 +10,7 @@ import (
 	"mycelium/internal/logometa"
 )
 
-func TestFillLogoMeta(t *testing.T) {
+func TestOutboundFillsLogoMeta(t *testing.T) {
 	const known = "https://example.com/known-logo.png"
 	logometa.Put(known, logometa.Meta{W: 300, H: 80, Mid: 0.02, Halo: "light"})
 
@@ -18,7 +19,7 @@ func TestFillLogoMeta(t *testing.T) {
 		{Id: "b", LogoUrl: "https://example.com/not-measured-yet.png"},
 		{Id: "c"},
 	}}
-	out := fillLogoMeta(resp).(*gen.CatalogResponse)
+	out := outbound(context.Background(), resp).(*gen.CatalogResponse)
 
 	if out == resp {
 		t.Fatal("the response must be cloned before it is changed")
@@ -38,14 +39,14 @@ func TestFillLogoMeta(t *testing.T) {
 
 	// Nested details and lists inside other messages.
 	det := &gen.DetailsResponse{}
-	if !proto.Equal(fillLogoMeta(det), det) {
+	if !proto.Equal(outbound(context.Background(), det), det) {
 		t.Error("empty details changed")
 	}
 }
 
-func TestFillLogoMetaNoLogos(t *testing.T) {
+func TestOutboundNoLogosNoClone(t *testing.T) {
 	resp := &gen.CatalogResponse{Items: []*gen.CatalogItem{{Id: "x", Title: "no logo"}}}
-	if out := fillLogoMeta(resp); out != proto.Message(resp) {
+	if out := outbound(context.Background(), resp); out != proto.Message(resp) {
 		t.Error("a response without measured logos must go out as is (no clone)")
 	}
 }

@@ -148,13 +148,20 @@ func serveGRPCWeb(w http.ResponseWriter, r *http.Request) {
 			grpcReq.Header.Set("X-Http-Scheme", "http")
 		}
 	}
-	// Pass the browser's socket address as X-Forwarded-For (overwriting any
-	// client value) so per-IP rate limiting doesn't lump every web client into
-	// one loopback bucket.
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
-		grpcReq.Header.Set("X-Forwarded-For", host)
-	} else {
+	// Pass the browser's address as X-Forwarded-For (overwriting any client
+	// value) so per-IP rate limiting doesn't lump every web client into one
+	// loopback bucket, and so remoteTrusted judges the browser's real address:
+	// a reverse proxy in front of us appends it to X-Forwarded-For, whose
+	// entries further left are the client's own.
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err != nil || host == "" {
 		grpcReq.Header.Del("X-Forwarded-For")
+	} else {
+		if trustedForwarder(host) {
+			if from, ok := forwardedClientIP(r.Header.Values("X-Forwarded-For")); ok {
+				host = from
+			}
+		}
+		grpcReq.Header.Set("X-Forwarded-For", host)
 	}
 
 	resp, err := grpcH2Client.Do(grpcReq)

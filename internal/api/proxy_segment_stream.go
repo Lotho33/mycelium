@@ -579,6 +579,9 @@ func (s *segStream) produce(pipe *segPipe, isTS bool) {
 	for {
 		idle.Reset(segmentBodyIdle)
 		n, err := body.Read(buf)
+		// Only the wait for upstream counts: below, a player with enough ahead
+		// may hold the write for minutes (a long podcast, a pause).
+		idle.Stop()
 		if n > 0 {
 			consumed += int64(n)
 			out.Write(buf[:n])

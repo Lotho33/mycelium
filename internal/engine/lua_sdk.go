@@ -135,7 +135,7 @@ func RegisterSDK(L *lua.LState, opts SDKOpts, scope *callScope) {
 	mycelium := L.NewTable()
 
 	mycelium.RawSetString("network", buildNetworkModule(L, opts, scope))
-	mycelium.RawSetString("dom", buildDOMModule(L))
+	mycelium.RawSetString("dom", buildDOMModule(L, scope))
 	mycelium.RawSetString("json", buildJSONModule(L))
 	mycelium.RawSetString("context", buildContextModule(L, opts, scope))
 	mycelium.RawSetString("browser", buildBrowserModule(L, opts, scope))
@@ -245,9 +245,16 @@ func buildNetworkModule(L *lua.LState, opts SDKOpts, scope *callScope) *lua.LTab
 		if h, ok := optsTable.RawGetString("headers").(*lua.LTable); ok {
 			hdrs = h
 		}
-		res := doHTTP(method, rawURL, bodyStr, hdrs, timeoutSec)
-		L.Push(res.RawGetString("body"))
-		L.Push(res.RawGetString("error"))
+		// Only the body and the error reach the plugin: building a resp_table
+		// here would cost an LString per response header for a table read twice
+		// and dropped, and a real response carries dozens of headers.
+		res := opts.doSDKHTTP(scope, sdkRequestFromLua(method, rawURL, bodyStr, hdrs, timeoutSec), maxSDKResponseBytes)
+		L.Push(lua.LString(res.body))
+		if res.err != "" {
+			L.Push(lua.LString(res.err))
+		} else {
+			L.Push(lua.LNil)
+		}
 		return 2
 	}))
 
@@ -258,14 +265,32 @@ func buildNetworkModule(L *lua.LState, opts SDKOpts, scope *callScope) *lua.LTab
 // mycelium.dom
 // ─────────────────────────────────────────────────────────────────────────────
 
-func buildDOMModule(L *lua.LState) *lua.LTable {
+func buildDOMModule(L *lua.LState, scope *callScope) *lua.LTable {
 	t := L.NewTable()
+
+	// A plugin reads one page with several mycelium.dom.* calls in a row, and
+	// parsing a 150KB HTML5 document costs tens of milliseconds. The document
+	// of the last call is reused while the html string is unchanged. Safe: the
+	// cached document is only read (Find returns a fresh Selection, and the
+	// closures select() builds read their nodes), and scope owns one LState.
+	parseDOM := func(html string) (*goquery.Document, error) {
+		if scope.domDoc != nil && scope.domHTML == html {
+			return scope.domDoc, nil
+		}
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+		if err != nil {
+			scope.domHTML, scope.domDoc = "", nil
+			return nil, err
+		}
+		scope.domHTML, scope.domDoc = html, doc
+		return doc, nil
+	}
 
 	// mycelium.dom.query(html, css) → text of first match
 	t.RawSetString("query", L.NewFunction(func(L *lua.LState) int {
 		html := L.CheckString(1)
 		selector := L.CheckString(2)
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+		doc, err := parseDOM(html)
 		if err != nil {
 			L.Push(lua.LString(""))
 			return 1
@@ -278,7 +303,7 @@ func buildDOMModule(L *lua.LState) *lua.LTable {
 	t.RawSetString("query_all", L.NewFunction(func(L *lua.LState) int {
 		html := L.CheckString(1)
 		selector := L.CheckString(2)
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+		doc, err := parseDOM(html)
 		if err != nil {
 			L.Push(L.NewTable())
 			return 1
@@ -295,7 +320,7 @@ func buildDOMModule(L *lua.LState) *lua.LTable {
 	t.RawSetString("select", L.NewFunction(func(L *lua.LState) int {
 		html := L.CheckString(1)
 		selector := L.CheckString(2)
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+		doc, err := parseDOM(html)
 		if err != nil {
 			L.Push(lua.LNil)
 			L.Push(lua.LString(err.Error()))
@@ -325,7 +350,7 @@ func buildDOMModule(L *lua.LState) *lua.LTable {
 		html := L.CheckString(1)
 		selector := L.CheckString(2)
 		attrName := L.CheckString(3)
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+		doc, err := parseDOM(html)
 		if err != nil {
 			L.Push(lua.LString(""))
 			return 1
@@ -781,6 +806,8 @@ func buildContextModule(L *lua.LState, opts SDKOpts, scope *callScope) *lua.LTab
 	// migrated on first read.
 	t.RawSetString("get_secret", L.NewFunction(func(L *lua.LState) int {
 		key := L.CheckString(1)
+		// An empty secret counts too: another profile may have one.
+		scope.markProfileUse()
 		if scope.profileID == "" {
 			L.Push(lua.LString(""))
 			return 1
@@ -829,7 +856,42 @@ func buildContextModule(L *lua.LState, opts SDKOpts, scope *callScope) *lua.LTab
 
 	// mycelium.context.get_profile_id() → profile_id string
 	t.RawSetString("get_profile_id", L.NewFunction(func(L *lua.LState) int {
+		scope.markProfileUse()
 		L.Push(lua.LString(scope.profileID))
+		return 1
+	}))
+
+	// mycelium.context.client_remote() → bool: the device behind this call is
+	// outside home (it reached the server on the tailnet). false for calls
+	// with no device behind them (tasks). A plugin whose source sits on the
+	// home network uses it to give an address reachable from outside.
+	t.RawSetString("client_remote", L.NewFunction(func(L *lua.LState) int {
+		scope.markDeviceUse()
+		L.Push(lua.LBool(scope.ctx != nil && ClientRemote(scope.ctx)))
+		return 1
+	}))
+
+	// mycelium.context.client_caps() → { hdr, hevc, max_height, audio? } | nil: what
+	// the device behind this call says it can play (Pileus' x-client-caps).
+	// nil when it said nothing (older apps, tasks): the plugin guesses.
+	t.RawSetString("client_caps", L.NewFunction(func(L *lua.LState) int {
+		scope.markDeviceUse()
+		var c ClientCaps
+		if scope.ctx != nil {
+			c = ClientCapsFrom(scope.ctx)
+		}
+		if !c.Known {
+			L.Push(lua.LNil)
+			return 1
+		}
+		tb := L.NewTable()
+		tb.RawSetString("hdr", lua.LBool(c.HDR))
+		tb.RawSetString("hevc", lua.LBool(c.HEVC))
+		tb.RawSetString("max_height", lua.LNumber(c.MaxHeight))
+		if c.Audio != "" {
+			tb.RawSetString("audio", lua.LString(c.Audio))
+		}
+		L.Push(tb)
 		return 1
 	}))
 
@@ -1114,12 +1176,27 @@ func buildXMLModule(L *lua.LState) *lua.LTable {
 	return t
 }
 
+// xmlNode is one open element: its Lua table plus the text accumulated for it.
+type xmlNode struct {
+	tbl  *lua.LTable
+	text strings.Builder
+}
+
+// flushText stores the accumulated text on the table, if any was collected.
+func (n *xmlNode) flushText() {
+	if n.text.Len() == 0 {
+		return
+	}
+	n.tbl.RawSetString("_text", lua.LString(n.text.String()))
+	n.text.Reset()
+}
+
 // xmlToLua converts an XML document into a Lua table.
 func xmlToLua(L *lua.LState, data []byte) (*lua.LTable, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	// stack of the open nodes' tables
-	var stack []*lua.LTable
-	var root *lua.LTable
+	// stack of the open nodes
+	var stack []*xmlNode
+	var root *xmlNode
 
 	for {
 		tok, err := dec.Token()
@@ -1132,17 +1209,17 @@ func xmlToLua(L *lua.LState, data []byte) (*lua.LTable, error) {
 
 		switch t := tok.(type) {
 		case xml.StartElement:
-			node := L.NewTable()
-			node.RawSetString("_tag", lua.LString(t.Name.Local))
-			node.RawSetString("_text", lua.LString(""))
+			node := &xmlNode{tbl: L.NewTable()}
+			node.tbl.RawSetString("_tag", lua.LString(t.Name.Local))
+			node.tbl.RawSetString("_text", lua.LString(""))
 			attrs := L.NewTable()
 			for _, a := range t.Attr {
 				attrs.RawSetString(a.Name.Local, lua.LString(a.Value))
 			}
-			node.RawSetString("_attrs", attrs)
+			node.tbl.RawSetString("_attrs", attrs)
 			if len(stack) > 0 {
 				parent := stack[len(stack)-1]
-				parent.Append(node)
+				parent.tbl.Append(node.tbl)
 			}
 			stack = append(stack, node)
 			if root == nil {
@@ -1151,20 +1228,26 @@ func xmlToLua(L *lua.LState, data []byte) (*lua.LTable, error) {
 
 		case xml.EndElement:
 			if len(stack) > 0 {
+				cur := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
+				cur.flushText()
 			}
 
 		case xml.CharData:
+			// Buffered, not appended to the table's string: a document whose
+			// text is broken up by inline markup (<description> full of <b>/<i>)
+			// produces one CharData per run, and the run count is the remote
+			// document's to choose. Concatenating the whole accumulated text at
+			// every run cost O(len(text) * runs) — 20 KB of text split in 400
+			// runs cost ~4.4 MB just to accumulate, 14x what 25 runs cost.
 			if len(stack) > 0 {
 				text := strings.TrimSpace(string(t))
 				if text != "" {
 					cur := stack[len(stack)-1]
-					existing := string(cur.RawGetString("_text").(lua.LString))
-					if existing == "" {
-						cur.RawSetString("_text", lua.LString(text))
-					} else {
-						cur.RawSetString("_text", lua.LString(existing+" "+text))
+					if cur.text.Len() > 0 {
+						cur.text.WriteString(" ")
 					}
+					cur.text.WriteString(text)
 				}
 			}
 		}
@@ -1173,7 +1256,7 @@ func xmlToLua(L *lua.LState, data []byte) (*lua.LTable, error) {
 	if root == nil {
 		return L.NewTable(), nil
 	}
-	return root, nil
+	return root.tbl, nil
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1404,10 +1487,11 @@ func luaToJSONGuarded(v lua.LValue, g *luaConvGuard) interface{} {
 			return nil // cycle / too deep / too many tables
 		}
 		defer g.leave(val)
-		// Array (keys 1..n) or object?
+		// Array (keys 1..n) or object? Next hands back the key the table already
+		// holds, where ForEach would box a fresh LValue per entry.
 		isArray := true
 		maxN, count := 0, 0
-		val.ForEach(func(k, _ lua.LValue) {
+		for k, _ := val.Next(lua.LNil); k != lua.LNil; k, _ = val.Next(k) {
 			count++
 			if n, ok := k.(lua.LNumber); ok && float64(n) == float64(int(n)) && int(n) > 0 {
 				if int(n) > maxN {
@@ -1416,7 +1500,7 @@ func luaToJSONGuarded(v lua.LValue, g *luaConvGuard) interface{} {
 			} else {
 				isArray = false
 			}
-		})
+		}
 		// A few holes still make an array, but a sparse t[1e9] = 1 must not
 		// allocate a billion-slot slice.
 		if isArray && maxN > 0 && maxN <= 2*count {
@@ -1427,9 +1511,9 @@ func luaToJSONGuarded(v lua.LValue, g *luaConvGuard) interface{} {
 			return arr
 		}
 		obj := make(map[string]interface{})
-		val.ForEach(func(k, v lua.LValue) {
+		for k, v := val.Next(lua.LNil); k != lua.LNil; k, v = val.Next(k) {
 			obj[k.String()] = luaToJSONGuarded(v, g)
-		})
+		}
 		return obj
 	default:
 		return nil

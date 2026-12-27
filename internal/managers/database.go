@@ -136,6 +136,10 @@ func InitDB() error {
 	if _, err := db.Exec(MyListSchema); err != nil {
 		return err
 	}
+	// Playlists and their imports (see playlists.go).
+	if _, err := db.Exec(PlaylistsSchema); err != nil {
+		return err
+	}
 	// Latest episode of followed series (see series_latest.go).
 	if _, err := db.Exec(SeriesLatestSchema); err != nil {
 		return err
@@ -153,6 +157,28 @@ func InitDB() error {
 	runMigration(db, `ALTER TABLE watch_history ADD COLUMN episode_number INTEGER NOT NULL DEFAULT 0`)
 	// episode_numbering: gen.EpisodeNumbering of the series, 0 = unknown.
 	runMigration(db, `ALTER TABLE watch_history ADD COLUMN episode_numbering INTEGER NOT NULL DEFAULT 0`)
+
+	// Secondary indexes for the access paths the primary keys don't cover.
+	// watch_history only grows (finished titles are never dropped), so without
+	// these two every Continue Watching RPC and every player heartbeat (~15 s
+	// on a series) walks all of a client's rows and sorts them in a TEMP B-TREE.
+	// Created after the migrations: the second one indexes parent_id.
+	for _, index := range []string{
+		// GetContinueWatchingFor: client_id + is_completed, newest first.
+		`CREATE INDEX IF NOT EXISTS watch_history_continue_watching ON watch_history(client_id, is_completed, last_updated DESC)`,
+		// UpsertProgress' sibling-row DELETE: client_id + provider_id + parent_id.
+		`CREATE INDEX IF NOT EXISTS watch_history_series ON watch_history(client_id, provider_id, parent_id)`,
+	} {
+		if _, err := db.Exec(index); err != nil {
+			return err
+		}
+	}
+	// listTrustedDevices filters by profile_id, the second column of the
+	// (device_id, profile_id) primary key: without this index every call scans
+	// the whole table.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS profile_trust_profile ON pileus_profile_trust(profile_id, created_at)`); err != nil {
+		return err
+	}
 
 	log.Println("🗄️ Database inizializzato (mycelium.db).")
 	DB = &DBManager{db: db}
@@ -177,7 +203,9 @@ func runMigration(db *sql.DB, query string) {
 }
 
 // UpsertProgress records a watch-history entry. With a parentID, the
-// previous entry of the same series is replaced.
+// previous entry of the same series is replaced: one row per series is what
+// Continue Watching shows, and going back to an older episode moves it there.
+// Progress saved offline and sent later must check SeriesPastEpisode first.
 func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, navigationContext, title, poster string, currentTime, totalTime float64, rating float64, genres []string, plot string, year int32, seasonNumber, episodeNumber, episodeNumbering int32) error {
 	isCompleted := 0
 	if totalTime > 0 && (currentTime/totalTime) > 0.90 {
@@ -190,7 +218,7 @@ func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, n
 		(client_id, provider_id, playable_id, parent_id, navigation_context, title, poster, progress_time, total_time, is_completed, rating, genres, plot, year, season_number, episode_number, episode_numbering, last_updated)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(client_id, provider_id, playable_id) DO UPDATE SET
-			parent_id          = excluded.parent_id,
+			parent_id          = CASE WHEN excluded.parent_id != '' THEN excluded.parent_id ELSE parent_id END,
 			-- keep-if-empty, same as title/poster below: a position-only
 			-- heartbeat (or a play path that doesn't know the series name)
 			-- must not blank an already-stored navigation_context.
@@ -199,7 +227,10 @@ func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, n
 			poster             = CASE WHEN excluded.poster != '' THEN excluded.poster ELSE poster END,
 			progress_time      = excluded.progress_time,
 			total_time         = CASE WHEN excluded.total_time > 0 THEN excluded.total_time ELSE total_time END,
-			is_completed       = excluded.is_completed,
+			-- a report without a duration carries no completion information (and
+			-- total_time above is kept), so it must not un-complete a finished
+			-- title: same guard as UpdateProgressPosition.
+			is_completed       = CASE WHEN excluded.total_time > 0 THEN excluded.is_completed ELSE is_completed END,
 			rating             = CASE WHEN excluded.rating > 0 THEN excluded.rating ELSE rating END,
 			genres             = CASE WHEN excluded.genres != '' THEN excluded.genres ELSE genres END,
 			plot               = CASE WHEN excluded.plot   != '' THEN excluded.plot   ELSE plot   END,
@@ -234,6 +265,20 @@ func (m *DBManager) UpsertProgress(clientID, providerID, playableID, parentID, n
 	return tx.Commit()
 }
 
+// SeriesPastEpisode reports whether clientID is already on a later episode of
+// parentID than the given one.
+func (m *DBManager) SeriesPastEpisode(clientID, providerID, parentID, playableID string, seasonNumber, episodeNumber int32) (bool, error) {
+	if parentID == "" || episodeNumber <= 0 {
+		return false, nil // nothing to compare
+	}
+	var past bool
+	err := m.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM watch_history
+		WHERE client_id=? AND provider_id=? AND parent_id=? AND playable_id!=?
+			AND (season_number>? OR (season_number=? AND episode_number>?)))`,
+		clientID, providerID, parentID, playableID, seasonNumber, seasonNumber, episodeNumber).Scan(&past)
+	return past, err
+}
+
 type WatchHistoryEntry struct {
 	ProviderID        string   `json:"provider_id"`
 	PlayableID        string   `json:"playable_id"`
@@ -261,7 +306,10 @@ type WatchHistoryEntry struct {
 // client reports progress with, and a row without metadata must never be
 // created. It is only a fallback for clients that don't report their own
 // position: the estimate ignores seeks and read-ahead, so it never
-// overwrites a row the client updated within serverEstimateAfter.
+// overwrites a row the client updated within serverEstimateAfter. A stream
+// that reports no duration (totalTime == 0) carries no completion information,
+// so — like total_time — it leaves is_completed alone rather than marking a
+// watched episode unfinished.
 func (m *DBManager) UpdateProgressPosition(clientID, providerID, playableID string, currentTime, totalTime float64) error {
 	isCompleted := 0
 	if totalTime > 0 && (currentTime/totalTime) > 0.90 {
@@ -271,11 +319,11 @@ func (m *DBManager) UpdateProgressPosition(clientID, providerID, playableID stri
 		UPDATE watch_history SET
 			progress_time = ?,
 			total_time    = CASE WHEN ? > 0 THEN ? ELSE total_time END,
-			is_completed  = ?,
+			is_completed  = CASE WHEN ? > 0 THEN ? ELSE is_completed END,
 			last_updated  = CURRENT_TIMESTAMP
 		WHERE client_id = ? AND provider_id = ? AND playable_id = ?
 		  AND last_updated <= datetime('now', ?)`,
-		currentTime, totalTime, totalTime, isCompleted,
+		currentTime, totalTime, totalTime, totalTime, isCompleted,
 		clientID, providerID, playableID,
 		fmt.Sprintf("-%d seconds", int(serverEstimateAfter.Seconds())),
 	)
@@ -394,6 +442,11 @@ func (m *DBManager) DeleteAllPluginSecrets() (int64, error) {
 
 func (m *DBManager) Exec(query string, args ...any) (sql.Result, error) {
 	return m.db.Exec(query, args...)
+}
+
+// Begin starts a transaction: several statements that must all land or none.
+func (m *DBManager) Begin() (*sql.Tx, error) {
+	return m.db.Begin()
 }
 
 func (m *DBManager) Query(query string, args ...any) (*sql.Rows, error) {

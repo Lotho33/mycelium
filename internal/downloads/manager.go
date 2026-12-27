@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,6 +139,7 @@ type liveJob struct {
 	progress float64
 	bytes    int64
 	paused   bool
+	stopped  bool // Cancel/Delete took the blob: the job's own writes are too late
 }
 
 type cachedOptions struct {
@@ -627,21 +629,32 @@ func dedupeKey(pluginID, streamID string, sel Selection) string {
 	return pluginID + "\x00" + streamID + "\x00" + string(b)
 }
 
-// schedule computes when a new download may start.
-func (m *Manager) schedule(pluginID string, notBefore int64, useWindow bool, now time.Time) (int64, bool) {
+// preferredWindowFor is the window a new download may be scheduled in: ""
+// when the client didn't ask for one or the plugin has none. It is resolved
+// once per request, never per episode: the manifest and the learned hours
+// belong to the plugin, so a season reads them all the same.
+func (m *Manager) preferredWindowFor(pluginID string, usePreferred bool) string {
+	if !usePreferred {
+		return ""
+	}
+	h, _ := preferredWindow(pluginID, m.now())
+	return h
+}
+
+// schedule computes when a new download may start. win is its preferred
+// window, already resolved by the caller ("": schedule it right away).
+func (m *Manager) schedule(notBefore int64, win string, now time.Time) (int64, bool) {
 	sched := max(notBefore, 0)
-	if useWindow {
-		if h, _ := preferredWindow(pluginID, now); h != "" {
-			w, _ := parseWindow(h)
-			start := now
-			if sched > now.Unix() {
-				start = time.Unix(sched, 0)
-			}
-			if ns := w.nextStart(start.In(time.Local)); ns.After(now) {
-				sched = ns.Unix()
-			}
-			return sched, true
+	if win != "" {
+		w, _ := parseWindow(win)
+		start := now
+		if sched > now.Unix() {
+			start = time.Unix(sched, 0)
 		}
+		if ns := w.nextStart(start.In(time.Local)); ns.After(now) {
+			sched = ns.Unix()
+		}
+		return sched, true
 	}
 	return sched, false
 }
@@ -659,7 +672,8 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (*Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.createItem(r.Owner, r.Device, r.PluginID, r.ItemMeta, c, r.NotBefore, r.UsePreferredHours, r.UpgradeIfBetter, true)
+	return m.createItem(r.Owner, r.Device, r.PluginID, r.ItemMeta, c, r.NotBefore,
+		m.preferredWindowFor(r.PluginID, r.UsePreferredHours), r.UpgradeIfBetter, true)
 }
 
 // CreateBatch queues several streams with the choice made on the first
@@ -690,11 +704,16 @@ func (m *Manager) CreateBatch(ctx context.Context, r BatchRequest) ([]*Info, int
 	if need := total + total/10; need > m.AvailableBytes() {
 		return nil, total, spaceError(need, m.AvailableBytes())
 	}
+	win := m.preferredWindowFor(r.PluginID, r.UsePreferredHours) // once for the whole season
 	var out []*Info
 	for _, it := range r.Items {
-		in, err := m.createItem(r.Owner, r.Device, r.PluginID, it, c, r.NotBefore, r.UsePreferredHours, r.UpgradeIfBetter, false)
+		in, err := m.createItem(r.Owner, r.Device, r.PluginID, it, c, r.NotBefore, win, r.UpgradeIfBetter, false)
 		if err != nil {
-			return out, total, err
+			// A season queued halfway is not a success: the caller answers with
+			// an error only when nothing was created, so returning the items so
+			// far would hide the episodes past the gap. The client retries the
+			// whole season and createItem reuses what is already queued.
+			return nil, total, err
 		}
 		out = append(out, in)
 	}
@@ -702,9 +721,10 @@ func (m *Manager) CreateBatch(ctx context.Context, r BatchRequest) ([]*Info, int
 }
 
 // createItem adds a profile's download, reusing an identical blob when one
-// exists (same plugin, stream and choices — even another profile's).
+// exists (same plugin, stream and choices — even another profile's). win is
+// the preferred window resolved by the caller ("": none).
 func (m *Manager) createItem(owner, device, pluginID string, meta ItemMeta, c choice, notBefore int64,
-	usePreferred, upgrade, checkSpace bool) (*Info, error) {
+	win string, upgrade, checkSpace bool) (*Info, error) {
 	meta = meta.clamped()
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
@@ -718,7 +738,7 @@ func (m *Manager) createItem(owner, device, pluginID string, meta ItemMeta, c ch
 	}
 
 	now := m.now()
-	sched, useWindow := m.schedule(pluginID, notBefore, usePreferred, now)
+	sched, useWindow := m.schedule(notBefore, win, now)
 	status := StatusQueued
 	if sched > now.Unix() {
 		status = StatusScheduled
@@ -927,9 +947,15 @@ func (m *Manager) deleteBlob(b *blob) {
 	_, _ = managers.DB.Exec(`DELETE FROM dl_blobs WHERE blob_id=?`, b.ID)
 }
 
+// stopLive tells a job to stop and marks it: the job is still registered until
+// it returns, and its last status write must not land on the state Cancel or
+// deleteBlob has just committed.
 func (m *Manager) stopLive(blobID string) {
 	m.mu.Lock()
 	lj := m.live[blobID]
+	if lj != nil {
+		lj.stopped = true
+	}
 	m.mu.Unlock()
 	if lj != nil {
 		lj.cancel()
@@ -1017,11 +1043,31 @@ func (m *Manager) start(parent context.Context, b *blob, upgrade bool) bool {
 	m.live[b.ID] = &liveJob{cancel: cancel, upgrade: upgrade}
 	m.mu.Unlock()
 	if !upgrade {
-		setBlob(b.ID, `status=?, started_at=?, error='', attempts=attempts+1`, StatusRunning, m.now().Unix())
+		// dispatch hands us a snapshot: a Cancel/Delete may have committed after
+		// it. Claiming the blob with a conditional write is what keeps their state
+		// final — starting anyway would resurrect a canceled download, and for a
+		// deleted blob would leave a file no dl_blobs row owns (cleanup walks
+		// dl_blobs only, so those bytes would count against the quota forever).
+		res, err := managers.DB.Exec(`UPDATE dl_blobs SET status=?, started_at=?, error='', attempts=attempts+1
+			WHERE blob_id=? AND status IN (?,?)`, StatusRunning, m.now().Unix(), b.ID, StatusQueued, StatusScheduled)
+		lost := err != nil
+		if !lost {
+			if n, _ := res.RowsAffected(); n == 0 {
+				lost = true
+			}
+		}
+		if lost {
+			m.mu.Lock()
+			delete(m.live, b.ID)
+			m.mu.Unlock()
+			cancel()
+			return false
+		}
 		b.Attempts++
 	}
 
 	core.SafeGo("downloads/job", func() {
+		var err error
 		defer func() {
 			m.mu.Lock()
 			delete(m.live, b.ID)
@@ -1029,8 +1075,20 @@ func (m *Manager) start(parent context.Context, b *blob, upgrade bool) bool {
 			cancel()
 			m.wake()
 		}()
-		err := m.runJob(ctx, b, upgrade)
-		m.finish(b, upgrade, err, ctx.Err() != nil)
+		defer func() {
+			if r := recover(); r != nil {
+				// finish has to run even when the job panics: SafeGo recovers
+				// above us, and a blob left 'running' is picked up by nobody —
+				// dispatch wants queued/scheduled, cleanup wants completed or old
+				// failed/canceled — so its work dir would hold the quota forever.
+				// Treating the panic as the job's error is what runs the retry, and
+				// the removeBlobFiles of the last attempt.
+				log.Printf("[panic] recovered in downloads/job: %v\n%s", r, debug.Stack())
+				err = fmt.Errorf("errore interno nel job: %v", r)
+			}
+			m.finish(b, upgrade, err, ctx.Err() != nil)
+		}()
+		err = m.runJob(ctx, b, upgrade)
 	})
 	return true
 }
@@ -1067,7 +1125,19 @@ func (m *Manager) finish(b *blob, upgrade bool, err error, canceled bool) {
 		// Keep the work dir (the next attempt resumes from it) and back off for
 		// real: a source that stopped answering needs time.
 		retryAt := m.now().Add(retryDelay(b.Attempts))
-		setBlob(b.ID, `status=?, error=?, scheduled_for=?`, StatusScheduled, retryMessage(err, retryAt), retryAt.Unix())
+		// Claimed like start claims it: a Cancel/Delete that committed while the
+		// job was failing set its own final state (see stopLive), and a scheduled
+		// row is picked up again by dispatch — writing it would restart the
+		// download the user canceled, with the file recreated from zero.
+		res, uerr := managers.DB.Exec(`UPDATE dl_blobs SET status=?, error=?, scheduled_for=?
+			WHERE blob_id=? AND status=?`, StatusScheduled, retryMessage(err, retryAt), retryAt.Unix(), b.ID, StatusRunning)
+		if uerr != nil {
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			log.Printf("[downloads] blob %s tolto dalla coda durante il tentativo: nessuna ripresa", b.ID)
+			return
+		}
 		log.Printf("[downloads] blob %s tentativo %d/%d fallito, riprendo dal punto raggiunto alle %s: %v",
 			b.ID, b.Attempts, maxAttempts, retryAt.Format("02/01 15:04"), err)
 	}
@@ -1186,11 +1256,15 @@ func (m *Manager) setProgress(blobID string, p float64, bytes int64) {
 func (m *Manager) setPaused(blobID string, paused bool) {
 	m.mu.Lock()
 	lj := m.live[blobID]
-	changed := lj != nil && lj.paused != paused
+	if lj == nil || lj.stopped {
+		m.mu.Unlock()
+		return // no job, or one that was canceled: its state stays as it is
+	}
+	changed := lj.paused != paused
 	if changed {
 		lj.paused = paused
 	}
-	upgrade := lj != nil && lj.upgrade
+	upgrade := lj.upgrade
 	m.mu.Unlock()
 	if changed && !upgrade {
 		status := StatusRunning

@@ -180,8 +180,10 @@ var relayDropHeaders = map[string]bool{
 
 func (t *relayRoundTripper) RoundTrip(req *nethttp.Request) (*nethttp.Response, error) {
 	// Defence in depth: refuse to hand the browser service a target that
-	// resolves to a blocked address, whatever its own guard does.
-	if err := core.CheckURLNotSSRF(req.Context(), req.URL.String()); err != nil {
+	// resolves to a blocked address, whatever its own guard does. With an
+	// egress proxy the proxy resolves and connects the target itself, so the
+	// guard must be the proxied one (same as the direct proxied path).
+	if err := core.CheckEgressURL(req.Context(), req.URL.String(), t.proxyURL != ""); err != nil {
 		return nil, fmt.Errorf("browser relay: %w", err)
 	}
 	bc := managers.BrowserClient()

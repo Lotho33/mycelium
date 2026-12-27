@@ -321,11 +321,12 @@ func (h *MediaHandler) ResolveStream(req *gen.ResolveRequest, stream gen.MediaPi
 
 	// Shared with a warm or another device's Play of the same stream already
 	// resolving (resolve_flight.go). While it runs, no warm starts.
-	flightKey := resolveFlightKey(req.PluginId, req.StreamId)
+	flightKey := resolveFlightKeyCtx(ctx, req.PluginId, req.StreamId)
 	resolveStart := time.Now()
 	// A live stream someone is watching: the same link, so the proxy fetches
 	// it once for every player (live_share.go).
-	rs := liveShared(req.PluginId, req.StreamId)
+	viewer := viewerFromCtx(ctx)
+	rs := liveShared(req.PluginId, req.StreamId, viewer)
 	var joined, joinedWarm bool
 	if rs != nil {
 		log.Printf("[pileus/media] ResolveStream %s/%s: live già in visione, link condiviso", req.PluginId, req.StreamId)
@@ -337,7 +338,7 @@ func (h *MediaHandler) ResolveStream(req *gen.ResolveRequest, stream gen.MediaPi
 			})
 		resolvesInFlight.Add(-1)
 		if err == nil {
-			liveShareStore(req.PluginId, req.StreamId, rs)
+			rs = liveShareStore(req.PluginId, req.StreamId, viewer, rs)
 		}
 	}
 	if err != nil {
@@ -399,6 +400,8 @@ func (h *MediaHandler) ResolveStream(req *gen.ResolveRequest, stream gen.MediaPi
 			UserID:    userID,
 			ProfileID: profileID,
 			DeviceID:  deviceID,
+			Remote:    viewer.Remote,
+			Caps:      viewer.Caps,
 			PluginID:  req.PluginId,
 			SourceID:  req.StreamId,
 			IsLive:    isLive,
@@ -636,7 +639,8 @@ func (h *MediaHandler) UpdateProgress(ctx context.Context, req *gen.ProgressRequ
 	}
 	movedTo := "" // another device took this profile's playback over
 	if pid := profileIDFromCtx(ctx); pid != "" {
-		if !profileExists(pid) {
+		// Cached (profileState): the interceptor checked this row on the way in.
+		if exists, _, err := profileState(pid); err != nil || !exists {
 			return nil, status.Error(codes.NotFound, "unknown profile")
 		}
 		clientID = pid
@@ -649,6 +653,18 @@ func (h *MediaHandler) UpdateProgress(ctx context.Context, req *gen.ProgressRequ
 			if holder, ok := managers.PlaybackLeases.Claim(pid, deviceID); !ok {
 				movedTo = holder
 			}
+		}
+	}
+	if progressReplay(ctx) {
+		// Saved offline and sent only now: meanwhile another device may have gone
+		// on with the series, and this older episode must not take its place.
+		past, err := managers.DB.SeriesPastEpisode(clientID, req.PluginId, req.ParentId, req.MediaId, req.SeasonNumber, req.EpisodeNumber)
+		if err != nil {
+			log.Printf("[pileus/media] UpdateProgress: %v", err)
+			return nil, status.Error(codes.Internal, "salvataggio avanzamento non riuscito")
+		}
+		if past {
+			return &gen.ProgressResponse{Ok: true}, nil
 		}
 	}
 	err := managers.DB.UpsertProgress(
@@ -688,7 +704,8 @@ func (h *MediaHandler) DeleteProgress(ctx context.Context, req *gen.DeleteProgre
 		clientID = "unknown"
 	}
 	if pid := profileIDFromCtx(ctx); pid != "" {
-		if !profileExists(pid) {
+		// Cached (profileState): the interceptor checked this row on the way in.
+		if exists, _, err := profileState(pid); err != nil || !exists {
 			return nil, status.Error(codes.NotFound, "unknown profile")
 		}
 		clientID = pid
@@ -709,7 +726,8 @@ func (h *MediaHandler) GetContinueWatching(ctx context.Context, req *gen.Continu
 		clientID = "unknown"
 	}
 	if pid := profileIDFromCtx(ctx); pid != "" {
-		if !profileExists(pid) {
+		// Cached (profileState): the interceptor checked this row on the way in.
+		if exists, _, err := profileState(pid); err != nil || !exists {
 			return nil, status.Error(codes.NotFound, "unknown profile")
 		}
 		clientID = pid
@@ -726,7 +744,15 @@ func (h *MediaHandler) GetContinueWatching(ctx context.Context, req *gen.Continu
 	}
 
 	items := make([]*gen.ContinueWatchingItem, 0, len(entries))
-	news := newEpisodeSet(clientID)
+	// Only a series row (a parent_id) can carry the badge: a list of movies,
+	// or an empty one, needs no new-episode check at all.
+	var news map[[2]string]bool
+	for _, e := range entries {
+		if e.ParentId != "" {
+			news = newEpisodeSet(clientID, nil, false)
+			break
+		}
+	}
 	for _, e := range entries {
 		badge := ""
 		if e.ParentId != "" && news[[2]string{e.ProviderID, e.ParentId}] {
@@ -767,6 +793,7 @@ func (h *MediaHandler) ListPlugins(ctx context.Context, _ *gen.PluginListRequest
 	}
 	// Single MGET instead of N individual Redis GETs.
 	statusMap := engine.LuaPlugins.GetStatusBatch(luaIDs)
+	reachability := engine.LuaPlugins.GetReachabilityBatch(luaIDs)
 
 	// Resolve catalog lists — static from manifest or dynamic via catalog_list entrypoint.
 	resolvedCatalogs := make(map[string][]engine.LuaCatalogDef, len(luaMetas))
@@ -789,7 +816,7 @@ func (h *MediaHandler) ListPlugins(ctx context.Context, _ *gen.PluginListRequest
 		}
 
 		rs := statusMap[mf.ID]
-		reachable, lastOkUnix := engine.LuaPlugins.GetReachability(mf.ID)
+		reach := reachability[mf.ID]
 
 		liveRefreshable := false
 		for _, t := range mf.Tasks {
@@ -827,8 +854,8 @@ func (h *MediaHandler) ListPlugins(ctx context.Context, _ *gen.PluginListRequest
 			StatusLabel:  rs.Label,
 			StatusDetail: rs.Detail,
 			NeedsConfig:  needsConfig,
-			Reachable:    reachable,
-			LastOkUnix:   lastOkUnix,
+			Reachable:    reach.Reachable,
+			LastOkUnix:   reach.LastOkUnix,
 		}
 		for _, c := range resolvedCatalogs[mf.ID] {
 			if c.AutoHideWhenEmpty && isKnownEmpty[managers.CatalogCountKey(mf.ID, c.ID)] {

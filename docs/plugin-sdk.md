@@ -53,6 +53,11 @@ share_live: false             # default true: Plays of a live stream already
                               # being watched reuse its link and the proxy fetches
                               # it once for all; false when the site ties a link
                               # to one viewer (a per-session token)
+                              # The link is shared between profiles, except when
+                              # resolve reads get_secret or get_profile_id: that
+                              # link stays with the profile it was made for
+                              # When it reads client_remote or client_caps the
+                              # link is shared only between devices alike
 
 # --- segments packed in another container (optional, see "Packed segments") ---
 segments:
@@ -331,6 +336,21 @@ languages and subtitles are read from the HLS master playlist by the server.
 
 ---
 
+## Imports
+
+The dashboard imports playlists and podcast subscriptions through the
+entrypoints a plugin already has. The plugin's `capabilities` must say
+`music` or `podcast`.
+
+- Songs from a file: `search_items` with "artist title" and
+  `filters.kind = "song"`. Answer songs only, with `extra.artist` and
+  `extra.duration` (seconds): they decide the match. One call every 1.5 s.
+- A link: `browse` with the address as `directory_id`, page after page while
+  `has_more`; `get_details` with the same address for the name. An address of
+  another site: an empty list.
+- A podcast: `get_details` with the feed's address as `media_id`; the answer
+  carries the show's own `id`.
+
 ## The `mycelium.*` SDK
 
 Available as globals inside every plugin function.
@@ -473,8 +493,27 @@ mycelium.context.get_global_setting("api_key")        -- an admin-configured set
 mycelium.context.get_secret(key)                     -- per-profile, stored in SQLite ("" if unset)
 local ok, err = mycelium.context.set_secret(key, v)  -- true, or false + reason
 mycelium.context.get_profile_id()
+mycelium.context.client_remote()                     -- true: the device is outside home (tailnet)
+mycelium.context.client_caps()                       -- { hdr, hevc, max_height, audio } or nil
 mycelium.context.set_plugin_status("syncing", "Indexing 1200/5000")  -- ready|syncing|needs_config|error
 ```
+
+`client_remote()` tells whether the device behind the call reached the
+server through its tailnet address (remote access) rather than the home
+network. It is false in calls with no device behind them (tasks). A plugin
+whose source lives on the home network uses it to hand the player an address
+reachable from outside, or a lighter stream. Resolves for devices at home and
+outside are never shared with each other.
+
+`client_caps()` is what the device says it can play (Pileus sends it with
+every request): `hdr` (the screen shows HDR10), `hevc` (hardware HEVC
+Main10 decoding), `max_height` (the tallest picture worth sending, e.g.
+2160 on a 4K TV, 1080 on a PC) and `audio` (the audio codecs it decodes,
+"aac,ac3,eac3"; absent when not said). `nil` when the device said nothing (older
+apps, tasks): guess, or fall back to a setting. A plugin that can ask its
+source for a tailored stream (a media server that transcodes) uses it to send
+the original only to devices that can show it. Resolves are never shared
+between devices with different capabilities.
 
 ### `mycelium.storage`
 

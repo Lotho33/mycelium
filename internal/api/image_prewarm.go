@@ -195,15 +195,7 @@ func prewarmOne(u string) bool {
 		imgInflightMu.Unlock()
 		return false
 	}
-	flight := &imgFlight{done: make(chan struct{})}
-	imgInflight[cacheFile] = flight
 	imgInflightMu.Unlock()
-	defer func() {
-		imgInflightMu.Lock()
-		delete(imgInflight, cacheFile)
-		imgInflightMu.Unlock()
-		close(flight.done)
-	}()
 
 	// A free conversion slot right now, or wait: never queue behind clients.
 	deadline := time.Now().Add(imgPrewarmMaxWait)
@@ -220,6 +212,26 @@ func prewarmOne(u string) bool {
 		break
 	}
 	defer func() { <-imgConvSem }()
+
+	// Share the flight only once the conversion really starts: a client that
+	// found one while the prewarm was still waiting for a slot would park on
+	// <-f.done — no imgQueueWait bound and no fail-open in image_proxy.go —
+	// and get a 502 when the prewarm gave up. Re-check under the same lock:
+	// a client may have started it during the wait, and it wins.
+	flight := &imgFlight{done: make(chan struct{})}
+	imgInflightMu.Lock()
+	if _, busy := imgInflight[cacheFile]; busy {
+		imgInflightMu.Unlock()
+		return false
+	}
+	imgInflight[cacheFile] = flight
+	imgInflightMu.Unlock()
+	defer func() {
+		imgInflightMu.Lock()
+		delete(imgInflight, cacheFile)
+		imgInflightMu.Unlock()
+		close(flight.done)
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), imgPrewarmTimeout)
 	defer cancel()

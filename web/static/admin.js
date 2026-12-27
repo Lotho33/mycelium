@@ -125,7 +125,8 @@ function profilePicture(p) {
 // mask, so every icon looks the same whatever colours it was drawn with),
 // or its initial when it has none.
 function pluginAvatar(pid, name) {
-    const url = `/plugin-icon/${encodeURIComponent(pid)}`;
+    // The version makes a new icon a new address: no cached copy of the old one.
+    const url = `/plugin-icon/${encodeURIComponent(pid)}?v=${encodeURIComponent(state.plugins?.[pid]?.version || '')}`;
     if (missingIcons.has(url)) return html`<span class="avatar plugin-avatar">${initial(name)}</span>`;
     return html`<span class="avatar plugin-avatar" data-icon="${url}" data-fallback="${initial(name)}"><i class="plugin-glyph" style="--icon:url('${url}')"></i></span>`;
 }
@@ -470,13 +471,14 @@ function egressKind(p) {
 const pages = {};
 let current = null;
 const titles = {
-    overview: 'Panoramica', plugins: 'Plugin', plugin: 'Plugin', downloads: 'Download offline',
+    overview: 'Panoramica', plugins: 'Plugin', plugin: 'Plugin', downloads: 'Download offline', playlists: 'Playlist',
     profiles: 'Profili', devices: 'Dispositivi', apps: 'App Pileus', network: 'Rete', system: 'Sistema', logs: 'Log',
 };
 
 function parseRoute() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     if (parts[0] === 'plugins' && parts[1]) return { name: 'plugin', params: { id: parts[1], tab: parts[2] || '' } };
+    if (parts[0] === 'playlists') return { name: 'playlists', params: { view: parts[1] || '', id: parts[2] || '' } };
     const name = parts[0] && pages[parts[0]] ? parts[0] : 'overview';
     return { name, params: {} };
 }
@@ -530,7 +532,7 @@ document.addEventListener('click', e => {
 // just that. "*" (sent on connect) means everything.
 let liveES = null;
 const liveTimers = {};
-const liveTopics = ['plugins', 'egress', 'devices', 'profiles', 'downloads', 'remote'];
+const liveTopics = ['plugins', 'egress', 'devices', 'profiles', 'downloads', 'remote', 'playlists'];
 function onLive(topic) {
     clearTimeout(liveTimers[topic]);
     liveTimers[topic] = setTimeout(async () => {
@@ -1627,6 +1629,242 @@ $('form[data-form=downloads]').addEventListener('submit', async e => {
     await Promise.all([loadInfo(), loadDownloads()]);
     renderDownloads();
     fillDownloadSettings();
+});
+
+// ─── Playlists ───────────────────────────────────────────────────────────────
+// Every profile's playlists, and the imports from other services: Pileus only
+// plays, so bringing things in happens here. #/playlists, …/list/<id> (songs),
+// …/import/<id> (what to settle by hand).
+const pl = { data: null, view: '', id: '', detail: null, filter: 'todo' };
+const profileName = id => (state.profiles || []).find(p => p.profile_id === id)?.name || t('Senza profilo');
+const pluginsOf = cap => Object.entries(state.plugins || {})
+    .filter(([, d]) => (d.capabilities || []).includes(cap) && pluginState(d).key !== 'stopped');
+const songsCount = n => (n === 1 ? t('1 brano') : t('{n} brani', { n }));
+const cover = url => html`<span class="avatar cover">${/^https?:\/\//.test(url || '')
+    ? html`<img src="${url}" alt="" loading="lazy" referrerpolicy="no-referrer">` : icon('music')}</span>`;
+const clock = s => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
+
+async function loadPlaylists() {
+    const r = await api('/admin/playlists');
+    pl.data = r.ok ? r.data : null;
+}
+async function loadPlaylistDetail() {
+    const { view, id } = pl;
+    if (!view) { pl.detail = null; return; }
+    const r = await api(view === 'import' ? `/admin/playlist-imports/${encodeURIComponent(id)}` : `/admin/playlists/${encodeURIComponent(id)}`);
+    if (pl.view === view && pl.id === id) pl.detail = r.ok ? r.data : null;
+}
+
+function importRow(j) {
+    const going = ['queued', 'running'].includes(j.state);
+    const todo = j.doubt + j.missing;
+    const pill = { queued: ['info', t('In coda')], running: ['info pulse', t('In corso')], paused: ['warn', t('In pausa')] }[j.state]
+        || (todo && j.kind === 'songs' ? ['warn', t('Da rivedere')] : ['ok', t('Fatto')]);
+    const facts = [profileName(j.profile_id)];
+    if (j.kind === 'podcasts') facts.push(t('{n} di {total} podcast', { n: j.found, total: j.total }));
+    else if (j.total) facts.push(t('{n} di {total} brani trovati', { n: j.found, total: j.total }));
+    if (j.doubt) facts.push(t('{n} dubbi', { n: j.doubt }));
+    if (j.missing) facts.push(t('{n} non trovati', { n: j.missing }));
+    return html`<div class="list-row">
+        <div class="list-main">
+            <span class="list-title">${j.name || t('Playlist da un link')}</span>
+            <span class="list-sub">${facts.map(f => html`<span>${f}</span>`)}</span>
+            ${j.error ? html`<span class="small" style="color:var(--warn)">${j.error}</span>` : ''}
+            ${going && j.total ? html`<div class="progress"><i style="width:${Math.round(100 * j.done / j.total)}%"></i></div>` : ''}
+        </div>
+        <span class="pill ${pill[0]}">${pill[1]}</span>
+        <div class="list-actions">
+            ${j.state === 'paused' ? html`<button class="btn btn-secondary btn-sm" data-pl="resume" data-id="${j.id}">${icon('play')}${t('Riprendi')}</button>` : ''}
+            ${todo ? html`<a class="btn btn-secondary btn-sm" href="#/playlists/import/${j.id}">${j.kind === 'songs' ? t('Rivedi') : t('Dettagli')}</a>` : ''}
+            <button class="btn btn-ghost btn-sm" data-pl="close" data-id="${j.id}" title="${going ? t('Interrompi') : t('Togli dall\'elenco')}" aria-label="${going ? t('Interrompi') : t('Togli dall\'elenco')}">${icon('x')}</button>
+        </div>
+    </div>`;
+}
+
+function renderPlaylists() {
+    const back = html`<a class="btn btn-ghost btn-sm" href="#/playlists">${icon('back')}${t('Playlist')}</a>`;
+    if (!pl.data) { mount('#playlist-body', html`<div class="card empty">${t('Impossibile leggere le playlist.')}</div>`); return; }
+    if (pl.view === 'list') { renderPlaylistSongs(back); return; }
+    if (pl.view === 'import') { renderImportReview(back); return; }
+    const { playlists, imports } = pl.data;
+    const owners = [...new Set(playlists.map(p => p.profile_id))]
+        .sort((a, b) => profileName(a).localeCompare(profileName(b)));
+    mount('#playlist-body', html`
+        ${imports.length ? html`<div class="card"><div class="card-h"><div><h2>${t('Importazioni')}</h2></div></div>
+            <div class="list">${imports.map(importRow)}</div></div>` : ''}
+        ${owners.map(o => html`<div class="card"><div class="card-h"><div><h2>${profileName(o)}</h2></div></div>
+            <div class="list">${playlists.filter(p => p.profile_id === o).map(p => html`<div class="list-row">
+                ${cover(p.cover_url)}
+                <a class="list-main" href="#/playlists/list/${p.id}" style="color:inherit;text-decoration:none">
+                    <span class="list-title">${p.name}</span>
+                    <span class="list-sub"><span>${songsCount(p.count)}</span><span>${pluginName(p.plugin_id, state.plugins[p.plugin_id])}</span><span>${ago(p.updated_at)}</span></span>
+                </a>
+                <div class="list-actions">
+                    <button class="btn btn-ghost btn-sm" data-pl="rename" data-id="${p.id}" title="${t('Rinomina')}" aria-label="${t('Rinomina')}">${icon('edit')}</button>
+                    <button class="btn btn-ghost btn-sm danger-text" data-pl="delete" data-id="${p.id}" title="${t('Elimina')}" aria-label="${t('Elimina')}">${icon('trash')}</button>
+                </div>
+            </div>`)}</div></div>`)}
+        ${!playlists.length ? html`<div class="card empty">${icon('music')}<b>${t('Nessuna playlist')}</b>
+            <span>${t('Creane una da Pileus mentre ascolti, oppure porta qui quelle di Spotify o di un altro servizio.')}</span>
+            <button class="btn btn-primary" data-pl="import">${icon('upload')}${t('Importa')}</button></div>` : ''}`);
+}
+
+function renderPlaylistSongs(back) {
+    const p = pl.data.playlists.find(x => x.id === pl.id);
+    if (!p || !pl.detail) { mount('#playlist-body', html`${back}<div class="card empty">${t('Playlist non trovata.')}</div>`); return; }
+    mount('#playlist-body', html`${back}<div class="card">
+        <div class="card-h"><div><h2>${p.name}</h2><p class="muted small">${profileName(p.profile_id)} · ${songsCount(p.count)}</p></div></div>
+        <div class="list">${pl.detail.items.map(i => html`<div class="list-row">
+            ${cover(i.poster_url)}
+            <div class="list-main"><span class="list-title">${i.title}</span><span class="list-sub"><span>${i.extra?.artist || ''}</span><span>${clock(+i.extra?.duration || 0)}</span></span></div>
+            <div class="list-actions"><button class="btn btn-ghost btn-sm" data-pl="remove" data-id="${p.id}" data-media="${i.id}" title="${t('Togli dalla playlist')}" aria-label="${t('Togli dalla playlist')}">${icon('x')}</button></div>
+        </div>`)}</div></div>`);
+}
+
+const entryPills = { found: ['ok', 'Trovato'], doubt: ['warn', 'Dubbio'], missing: ['err', 'Non trovato'], skipped: ['', 'Escluso'] };
+function renderImportReview(back) {
+    const d = pl.detail;
+    if (!d) { mount('#playlist-body', html`${back}<div class="card empty">${t('Importazione non trovata.')}</div>`); return; }
+    const songs = d.import.kind === 'songs';
+    const all = d.entries.map((e, n) => ({ ...e, n }));
+    const todo = all.filter(e => ['doubt', 'missing'].includes(e.state));
+    const shown = pl.filter === 'todo' ? todo : all;
+    mount('#playlist-body', html`${back}<div class="card">
+        <div class="card-h"><div><h2>${d.import.name}</h2>
+            <p class="muted small">${songs ? t('Scegli il brano giusto fra quelli proposti: finisce nella playlist al suo posto.') : t('I podcast non trovati hanno un indirizzo che non risponde più.')}</p></div>
+            <div class="segmented">
+                <button data-pl="filter" data-id="todo" class="${pl.filter === 'todo' ? 'on' : ''}">${t('Da sistemare')}<em>${todo.length}</em></button>
+                <button data-pl="filter" data-id="all" class="${pl.filter === 'all' ? 'on' : ''}">${t('Tutti')}<em>${all.length}</em></button>
+            </div></div>
+        ${shown.length ? '' : html`<div class="empty">${icon('check')}<b>${t('Tutto a posto')}</b></div>`}
+        <div class="list">${shown.map(e => {
+            const pill = entryPills[e.state] || ['', 'In attesa'];
+            const open = songs && ['doubt', 'missing'].includes(e.state);
+            return html`<div class="list-row import-entry"><div class="list-main">
+                <span class="list-title">${e.title}</span>
+                <span class="list-sub"><span>${e.artist || ''}</span><span>${e.album || ''}</span><span>${clock(e.seconds)}</span></span>
+                ${open ? html`<div class="candidates">${(e.candidates || []).map(c => html`<button class="candidate" data-pl="choose" data-n="${e.n}" data-media="${c.id}">
+                        ${cover(c.poster_url)}<span class="list-main"><span class="list-title">${c.title}</span><span class="list-sub"><span>${c.extra?.artist || ''}</span><span>${c.extra?.album || ''}</span><span>${clock(+c.extra?.duration || 0)}</span></span></span>${icon('plus', 'muted')}</button>`)}
+                    <form class="candidate-search" data-n="${e.n}"><input class="input" name="q" value="${`${e.artist || ''} ${e.title}`.trim()}" aria-label="${t('Cerca')}">
+                        <button class="btn btn-secondary btn-sm" type="submit">${icon('search')}${t('Cerca')}</button>
+                        <button class="btn btn-ghost btn-sm" type="button" data-pl="skip" data-n="${e.n}">${t('Lascia fuori')}</button></form></div>` : ''}
+            </div><span class="pill ${pill[0]}">${t(pill[1])}</span></div>`;
+        })}</div></div>`);
+}
+
+async function importDialog() {
+    const music = pluginsOf('music'), podcasts = pluginsOf('podcast');
+    if (!(state.profiles || []).length) { toast(t('Crea prima un profilo: le playlist sono di una persona.'), 'warn'); return; }
+    if (!music.length && !podcasts.length) { toast(t('Serve un plugin di musica o di podcast attivo.'), 'warn'); return; }
+    let files = [];
+    const select = (name, label, options) => options.length > 1
+        ? html`<label class="field"><span>${label}</span><select class="input" name="${name}">${options.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select></label>`
+        : html`<input type="hidden" name="${name}" value="${options[0]?.[0] || ''}">`;
+    const named = list => list.map(([pid, d]) => [pid, pluginName(pid, d)]);
+    const ok = await dialog({
+        title: t('Importa'),
+        body: html`<div class="drop" data-imp="files" tabindex="0">${icon('upload')} <span>${tr('<b>Scegli i file</b> o trascinali qui: CSV, .zip di CSV, OPML')}</span></div>
+            <input type="file" data-imp="input" multiple hidden accept=".csv,.zip,.opml,.xml,.txt">
+            <details class="small muted"><summary>${t('Come ottenere i file')}</summary>
+                <p>${tr('<b>Spotify</b>: accedi su <a href="https://exportify.net" target="_blank" rel="noopener">exportify.net</a> ed esporta una playlist, o tutte insieme in uno .zip.')}</p>
+                <p>${tr('<b>Apple Music, Deezer, Amazon Music, Tidal</b>: su <a href="https://www.tunemymusic.com" target="_blank" rel="noopener">tunemymusic.com</a> scegli «Esporta in un file» e poi CSV.')}</p>
+                <p>${tr('<b>Podcast</b>: l\'app che usi ora può esportare le iscrizioni in OPML.')}</p></details>
+            <div class="or"><span>${t('oppure da un link')}</span></div>
+            <label class="field"><span>${t('Link di una playlist')}</span><input class="input" name="link" autocomplete="off" placeholder="https://music.youtube.com/playlist?list=…">
+                <small>${t('Del sito del plugin musicale. Deve essere pubblica o visibile a chi ha il link.')}</small></label>`,
+        after: html`${select('profile_id', t('Per chi'), state.profiles.map(p => [p.profile_id, p.name]))}
+            ${select('music_plugin', t('Plugin musicale'), named(music))}${select('podcast_plugin', t('Plugin podcast'), named(podcasts))}`,
+        confirm: t('Importa'),
+        onOpen: dlg => {
+            const drop = $('[data-imp=files]', dlg), input = $('[data-imp=input]', dlg);
+            const take = list => {
+                files = [...list];
+                if (files.length) mount($('span', drop), html`<b>${files.length === 1 ? files[0].name : t('{n} file scelti', { n: files.length })}</b>`);
+            };
+            drop.addEventListener('click', () => input.click());
+            drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+            input.addEventListener('change', () => take(input.files));
+            drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+            drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+            drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
+        },
+        onSubmit: async v => {
+            const body = new FormData();
+            for (const k of ['profile_id', 'music_plugin', 'podcast_plugin', 'link']) body.append(k, v[k] || '');
+            files.forEach(f => body.append('file', f));
+            const r = await api('/admin/playlist-imports', { method: 'POST', body });
+            if (!r.ok) return r.error;
+        },
+    });
+    if (!ok) return;
+    toast(t('Importazione avviata: puoi chiudere questa pagina, va avanti da sola.'), 'ok');
+    location.hash = '#/playlists';
+    await loadPlaylists();
+    if (current?.name === 'playlists') renderPlaylists();
+}
+
+// While something is being typed in a review, live changes wait.
+const typingInPlaylists = () => $('#playlist-body').contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+async function refreshPlaylists({ live = false } = {}) {
+    await Promise.all([loadPlaylists(), loadPlaylistDetail()]);
+    if (current?.name === 'playlists' && !(live && typingInPlaylists())) renderPlaylists();
+}
+pages.playlists = {
+    async enter(params) {
+        Object.assign(pl, { view: params.view, id: params.id, detail: null, filter: 'todo' });
+        await Promise.all([loadPlugins(), loadProfiles(), loadPlaylists(), loadPlaylistDetail()]);
+        if (current?.name === 'playlists') renderPlaylists();
+    },
+    update(params) { this.enter(params); window.scrollTo(0, 0); },
+    topics: {
+        playlists: () => refreshPlaylists({ live: true }),
+        profiles: async () => { await loadProfiles(); if (!typingInPlaylists()) renderPlaylists(); },
+    },
+};
+const plReply = (r, okMsg) => { if (!r.ok) toast(r.error, 'err'); else if (okMsg) toast(okMsg, 'ok'); };
+$('section[data-page=playlists]').addEventListener('click', async e => {
+    const b = e.target.closest('[data-pl]');
+    if (!b) return;
+    const id = encodeURIComponent(b.dataset.id || '');
+    const entry = `/admin/playlist-imports/${encodeURIComponent(pl.id)}/entries/${b.dataset.n}`;
+    const p = pl.data?.playlists.find(x => x.id === b.dataset.id);
+    switch (b.dataset.pl) {
+        case 'import': await importDialog(); return;
+        case 'filter': pl.filter = b.dataset.id; renderPlaylists(); return;
+        case 'resume': plReply(await post(`/admin/playlist-imports/${id}/resume`)); break;
+        case 'close': {
+            const j = pl.data?.imports.find(x => x.id === b.dataset.id);
+            if (j && j.state !== 'done' && !await confirmDialog(t('Interrompere l\'importazione?'),
+                t('Quello che è stato trovato finora di «{name}» va perso.', { name: j.name }), { confirm: t('Interrompi'), danger: true })) return;
+            plReply(await api(`/admin/playlist-imports/${id}`, { method: 'DELETE' }));
+            break;
+        }
+        case 'rename':
+            await dialog({
+                title: t('Rinomina playlist'), confirm: t('Salva'),
+                fields: [{ name: 'name', label: t('Nome'), required: true, maxlength: 100, value: p?.name }],
+                onSubmit: async v => { const r = await post(`/admin/playlists/${id}`, { name: v.name }); if (!r.ok) return r.error; },
+            });
+            break;
+        case 'delete':
+            if (!await confirmDialog(t('Eliminare la playlist?'), t('«{name}» sparisce da Pileus per {profile}.', { name: p?.name, profile: profileName(p?.profile_id) }), { confirm: t('Elimina'), danger: true })) return;
+            plReply(await api(`/admin/playlists/${id}`, { method: 'DELETE' }), t('Playlist eliminata.'));
+            break;
+        case 'remove': plReply(await post(`/admin/playlists/${id}`, { remove: b.dataset.media })); break;
+        case 'choose': b.disabled = true; plReply(await post(entry, { choose: b.dataset.media })); break;
+        case 'skip': plReply(await post(entry, { skip: true })); break;
+    }
+    refreshPlaylists();
+});
+$('section[data-page=playlists]').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target.closest('.candidate-search');
+    if (!f) return;
+    const btn = $('[type=submit]', f);
+    btn.disabled = true;
+    plReply(await post(`/admin/playlist-imports/${encodeURIComponent(pl.id)}/entries/${f.dataset.n}`, { search: f.elements.q.value.trim() || ' ' }));
+    btn.disabled = false;
+    refreshPlaylists();
 });
 
 // ─── Profiles ────────────────────────────────────────────────────────────────

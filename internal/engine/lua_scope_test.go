@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -689,5 +690,102 @@ func TestSDKStorageSubdirRemoveAndBase64(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "init.lua")); err != nil {
 		t.Fatalf("init.lua removed: %v", err)
+	}
+}
+
+// mycelium.context.client_remote() reads the call's own context: a call from
+// a device outside home sees true, the next call (at home, or a task with no
+// device) sees false — nothing carried over in the pooled state.
+func TestSDKScope_ClientRemotePerCall(t *testing.T) {
+	dir := writeTestPlugin(t,
+		"id: t.remote\nname: T\ndirect_egress: true\npool_size: 1\nentrypoints:\n  probe: probe\n",
+		`function probe(args) return { remote = mycelium.context.client_remote() } end`)
+	m := newTestManager(t)
+	if err := m.loadPlugin(dir); err != nil {
+		t.Fatalf("loadPlugin: %v", err)
+	}
+	probe := func(ctx context.Context) bool {
+		raw, err := m.CallEntrypointJSONCtx(ctx, "t.remote", "probe", nil, "")
+		if err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		var out struct{ Remote bool }
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		return out.Remote
+	}
+	if !probe(WithClientRemote(context.Background(), true)) {
+		t.Error("outside home: client_remote() = false")
+	}
+	if probe(WithClientRemote(context.Background(), false)) {
+		t.Error("at home: client_remote() = true")
+	}
+	if probe(context.Background()) {
+		t.Error("no device (task): client_remote() = true")
+	}
+	if _, err := m.CallEntrypointJSON("t.remote", "probe", nil, ""); err != nil {
+		t.Fatalf("call without ctx: %v", err)
+	}
+}
+
+func TestParseClientCaps(t *testing.T) {
+	cases := map[string]ClientCaps{
+		"":                                    {},
+		"garbage":                             {},
+		"hdr=1;hevc=1;h=2160":                 {Known: true, HDR: true, HEVC: true, MaxHeight: 2160},
+		" hdr=0 ; hevc=1 ;h=1080":             {Known: true, HEVC: true, MaxHeight: 1080},
+		"hdr=0;hevc=1;h=1080;a=aac,AC3, eac3": {Known: true, HEVC: true, MaxHeight: 1080, Audio: "aac,ac3,eac3"},
+		"hdr=0;a=aac,<x>,dts":                 {Known: true, Audio: "aac,dts"},
+		"h=-5;x=1":                            {},
+		"hdr=0":                               {Known: true},
+	}
+	for in, want := range cases {
+		if got := ParseClientCaps(in); got != want {
+			t.Errorf("ParseClientCaps(%q) = %+v, want %+v", in, got, want)
+		}
+	}
+	if s := (ClientCaps{Known: true, HDR: true, MaxHeight: 720}).String(); s != "hdr=1;hevc=0;h=720" {
+		t.Errorf("String = %q", s)
+	}
+	if s := (ClientCaps{Known: true, Audio: "aac,ac3"}).String(); s != "hdr=0;hevc=0;h=0;a=aac,ac3" {
+		t.Errorf("String with audio = %q", s)
+	}
+}
+
+// mycelium.context.client_caps(): a table when the device said what it can
+// play, nil otherwise — per call, nothing carried over in the pooled state.
+func TestSDKScope_ClientCapsPerCall(t *testing.T) {
+	dir := writeTestPlugin(t,
+		"id: t.caps\nname: T\ndirect_egress: true\npool_size: 1\nentrypoints:\n  probe: probe\n",
+		`function probe(args)
+		   local c = mycelium.context.client_caps()
+		   if not c then return { known = false } end
+		   return { known = true, hdr = c.hdr, hevc = c.hevc, h = c.max_height, audio = c.audio }
+		 end`)
+	m := newTestManager(t)
+	if err := m.loadPlugin(dir); err != nil {
+		t.Fatalf("loadPlugin: %v", err)
+	}
+	probe := func(ctx context.Context) (out struct {
+		Known, HDR, HEVC bool
+		H                int
+		Audio            string
+	}) {
+		raw, err := m.CallEntrypointJSONCtx(ctx, "t.caps", "probe", nil, "")
+		if err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		return out
+	}
+	got := probe(WithClientCaps(context.Background(), ParseClientCaps("hdr=0;hevc=1;h=1080;a=aac,eac3")))
+	if !got.Known || got.HDR || !got.HEVC || got.H != 1080 || got.Audio != "aac,eac3" {
+		t.Errorf("caps = %+v", got)
+	}
+	if got := probe(context.Background()); got.Known {
+		t.Errorf("no caps: %+v", got)
 	}
 }

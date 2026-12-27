@@ -267,6 +267,22 @@ stored one. `in_list=false` removes; only `plugin_id`/`media_id` matter. Both
 are idempotent. A client on a server without the RPCs gets `UNIMPLEMENTED` and
 hides the feature.
 
+## Playlists (`GetPlaylists`, `GetPlaylist`, `SavePlaylist`, `AddToPlaylist`, `DeletePlaylist`)
+
+A profile's own playlists of songs, each belonging to one plugin, with the
+cards the client sent (`CatalogItem`). `GetPlaylists` answers summaries, last
+changed first; only `GetPlaylist` carries the songs. `SavePlaylist` without an
+id creates; with one it renames, and replaces the songs when `set_items` is
+set (reorder, remove). `AddToPlaylist` appends and skips songs already there.
+At most 3000 songs a playlist and 300 playlists a profile
+(`RESOURCE_EXHAUSTED`). Another profile's playlist is `NOT_FOUND`. A playlist
+can change behind the client: the dashboard renames, deletes and imports, so
+reload when a screen opens. A server without the RPCs answers `UNIMPLEMENTED`.
+
+Importing happens in the dashboard only (Playlist page): CSV files and zips
+of them, a link, OPML for podcasts. What it asks of plugins is in
+plugin-sdk.md, "Imports".
+
 ## New episodes (`GetNewEpisodes`, `badge`)
 
 Once a day the server asks each plugin for the details of the series some
@@ -429,6 +445,28 @@ with the Tailscale app on the tailnet address does. An empty answer clears
 it; `UNIMPLEMENTED` (older server) or any error leaves it alone. The web build
 doesn't call it: it is installed from `https://<fqdn>/app/` and always talks
 to its own origin.
+
+## What the device can play (`x-client-caps`)
+
+Pileus sends, on every request, a metadata header describing what the device
+can show:
+
+```
+x-client-caps: hdr=1;hevc=1;h=2160;a=aac,ac3,eac3
+```
+
+- `hdr` — the screen shows HDR10 (`1`/`0`);
+- `hevc` — hardware HEVC Main10 decoding (`1`/`0`);
+- `h` — the tallest picture worth sending: the screen's height (2160 on a 4K
+  TV, the short side on a phone, 1080 on a PC);
+- `a` — the audio codecs it decodes, comma-separated (`aac`, `ac3`, `eac3`,
+  `mp3`…); left out when unknown.
+
+Plugins read it with `mycelium.context.client_caps()`; a media-server plugin
+uses it to send the original file only to devices that can show it, and a
+transcode tailored to the device (SDR, lower resolution, H.264) to the
+others. The server keeps resolves of devices with different values apart.
+Without the header (older apps) plugins fall back to their own settings.
 
 ## Plugin result conventions the server relies on
 

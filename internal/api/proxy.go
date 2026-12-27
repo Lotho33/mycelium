@@ -108,7 +108,7 @@ func proxyResolveForPlaylist(r *http.Request, sidRaw, uidRaw, xsubRaw string) (n
 	if !ok {
 		return "", ""
 	}
-	resolvedURL, resolvedHeaders, err := reResolveShared(sidRaw, sessionProfile(uidRaw))
+	resolvedURL, resolvedHeaders, err := reResolveShared(sidRaw, sessionViewer(uidRaw))
 	if err != nil {
 		log.Printf("[proxy/playlist] re-resolve %s/%s failed: %v", pluginID, sourceID, err)
 		return "", ""
@@ -226,13 +226,19 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 	// (the rewrite below still runs).
 	var content []byte
 	var fetchErr error
-	liveFetched := false // a live media playlist just fetched upstream
+	liveFetched := false // a live media playlist just fetched upstream (by the pre-buffer or here)
 	if warm, ok := managers.Segments.Get(realURL); ok {
 		content = warm
 		// Serve the pre-buffered copy once, then drop it: a live playlist's window
 		// slides, so the next reload must come from upstream.
 		managers.Segments.Delete(realURL)
 		log.Printf("[proxy/playlist] warm-cache hit (%d bytes), evicted for reload url=%s", len(warm), logURL(realURL))
+		// It opens the stream like one fetched here: without the tail in RAM, each
+		// device starting on a shared live would download the same segments.
+		liveFetched = isLiveMediaPlaylist(content)
+		if liveFetched {
+			livePlaylistPut(realURL, content)
+		}
 	} else if live, ok := livePlaylistGet(realURL); ok {
 		// Another player of this live stream reloaded it a moment ago.
 		content = live
@@ -257,7 +263,7 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	if fetchErr != nil && sidRaw != "" && childIdx != "" && r.Context().Err() == nil {
 		log.Printf("[proxy/playlist] child vi=%s failed (%v), re-resolving", childIdx, fetchErr)
-		if rm, recovered, err := recoverChildPlaylist(plClient, sidRaw, sessionProfile(uidRaw), childIdx, origURL, useVPN, egr); err != nil {
+		if rm, recovered, err := recoverChildPlaylist(plClient, sidRaw, sessionViewer(uidRaw), childIdx, origURL, useVPN, egr); err != nil {
 			log.Printf("[proxy/playlist] child vi=%s recovery failed: %v", childIdx, err)
 		} else {
 			log.Printf("[proxy/playlist] child vi=%s recovered → %s", childIdx, logURL(rm.url))
@@ -275,7 +281,7 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 	triedInPlace := false
 	if fetchErr != nil && sidRaw != "" && childIdx == "" && q.Get("rr") == "" && r.Context().Err() == nil {
 		triedInPlace = true
-		if rm, recovered, err := recoverTopPlaylist(plClient, sidRaw, sessionProfile(uidRaw), remapKey, useVPN, egr); err != nil {
+		if rm, recovered, err := recoverTopPlaylist(plClient, sidRaw, sessionViewer(uidRaw), remapKey, useVPN, egr); err != nil {
 			log.Printf("[proxy/playlist] recovery in place failed: %v", err)
 		} else {
 			log.Printf("[proxy/playlist] re-resolved in place → %s", logURL(rm.url))
@@ -360,17 +366,38 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 	// Children of a master carry sid + their index so a failing variant reload
 	// can be recovered in place (proxy_playlist_recover.go).
 	master := sidRaw != "" && isMaster
+	sidParam := ""
+	if master {
+		sidParam = "&sid=" + url.QueryEscape(sidRaw)
+	}
 	nextChild := 0
 	childSuffix := func() string {
-		if !master {
+		if sidParam == "" {
 			return ""
 		}
-		sfx := "&sid=" + url.QueryEscape(sidRaw) + "&vi=" + strconv.Itoa(nextChild)
+		sfx := sidParam + "&vi=" + strconv.Itoa(nextChild)
 		nextChild++
 		return sfx
 	}
 
-	var rewritten []string
+	// Every rewritten URL of one playlist carries the same params after data:
+	// only the target URL and the per-line extras differ. Signing and joining
+	// are set up once for the whole playlist instead of per line (a two-hour
+	// film is ~1500 lines). sid is signed too, so a master needs its own signer
+	// for the variant playlists only.
+	signQ := "origin=" + originRaw + "&cookies=" + cookiesRaw + uidSuffix + xhdrSuffix + vpnSuffix
+	signer := core.NewProxySigner(signQ)
+	childSigner := signer
+	if sidParam != "" {
+		childSigner = core.NewProxySigner(signQ + sidParam)
+	}
+	baseURL, _ := url.Parse(playlistBase)
+	// One rewritten URL, signature included: the target and the line's extras.
+	rewrite := func(s *core.ProxySigner, endpoint, encURI, extra string) string {
+		return fmt.Sprintf("%s/%s?data=%s&%s%s", proxyBase, endpoint, encURI, signQ, extra) + s.Sign(endpoint, encURI)
+	}
+
+	var rewritten = make([]string, 0, len(lines))
 	var lastExtInf float64
 	var raSegs []raSeg // this media playlist's segments, for the read-ahead
 	// After #EXT-X-KEY the segments are ciphertext, whatever their extension or
@@ -400,16 +427,16 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 				// m[2]:m[3] is the URI value itself: replace that span, not the first
 				// equal substring of the line (it may sit in another attribute).
 				if m := reKeyURI.FindStringSubmatchIndex(line); len(m) == 4 && proxiableURI(line[m[2]:m[3]]) {
-					absURI := proxyURLJoin(playlistBase, line[m[2]:m[3]])
+					absURI := proxyURLJoinWith(baseURL, line[m[2]:m[3]])
 					encURI := b64enc(absURI)
 					var replacement string
 					switch uriTagTarget(line) {
 					case "key":
-						replacement = fmt.Sprintf("%s/key.key?data=%s&origin=%s&cookies=%s%s%s%s", proxyBase, encURI, originRaw, cookiesRaw, uidSuffix, xhdrSuffix, vpnSuffix)
+						replacement = rewrite(signer, "key.key", encURI, "")
 					case "segment":
 						// Init sections and parts are binary: they go through the segment
 						// proxy, but aren't whole segments of playback (nr=1).
-						replacement = fmt.Sprintf("%s/segment.ts?data=%s&origin=%s&cookies=%s%s%s%s&nr=1", proxyBase, encURI, originRaw, cookiesRaw, uidSuffix, xhdrSuffix, vpnSuffix)
+						replacement = rewrite(signer, "segment.ts", encURI, "&nr=1")
 					default:
 						encURI = b64enc(absURI + sealFrag)
 						rtSuffix := ""
@@ -418,9 +445,9 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 							// main variant (those are plain URI lines).
 							rtSuffix = "&rt=a"
 						}
-						replacement = fmt.Sprintf("%s/playlist.m3u8?data=%s&origin=%s&cookies=%s%s%s%s%s%s", proxyBase, encURI, originRaw, cookiesRaw, uidSuffix, xhdrSuffix, vpnSuffix, childSuffix(), rtSuffix)
+						replacement = rewrite(childSigner, "playlist.m3u8", encURI, childSuffix()+rtSuffix)
 					}
-					line = line[:m[2]] + core.AppendProxySig(replacement) + line[m[3]:]
+					line = line[:m[2]] + replacement + line[m[3]:]
 				}
 			}
 			rewritten = append(rewritten, line)
@@ -437,7 +464,7 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 				rewritten = append(rewritten, line) // data:, skd://… are not fetched
 				continue
 			}
-			absURI := proxyURLJoin(playlistBase, line)
+			absURI := proxyURLJoinWith(baseURL, line)
 			encURI := b64enc(absURI)
 			endpoint := "segment.ts"
 			lower := strings.ToLower(absURI)
@@ -462,8 +489,7 @@ func ProxyPlaylist(w http.ResponseWriter, r *http.Request) {
 			if endpoint == "segment.ts" && !isMaster {
 				raSegs = append(raSegs, raSeg{url: absURI, dur: segDur, enc: encrypted})
 			}
-			rewritten = append(rewritten, core.AppendProxySig(fmt.Sprintf("%s/%s?data=%s&origin=%s&cookies=%s%s%s%s%s",
-				proxyBase, endpoint, encURI, originRaw, cookiesRaw, uidSuffix, xhdrSuffix, vpnSuffix, encSuffix)))
+			rewritten = append(rewritten, rewrite(childSigner, endpoint, encURI, encSuffix))
 		}
 	}
 
@@ -855,6 +881,7 @@ func ProxySegment(w http.ResponseWriter, r *http.Request) {
 			stopBudget()
 			gateRelease()
 			idle := time.AfterFunc(segmentBodyIdle, attemptCancel)
+			idle.Stop() // armed by each read: buf goes out first, at the player's pace
 			resp.Body = struct {
 				io.Reader
 				io.Closer
@@ -1153,15 +1180,17 @@ func ProxyKey(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// idleResetReader re-arms t on every read, so t fires only when the body
-// stalls for its whole duration.
+// idleResetReader arms t for the length of each read, so t fires only when the
+// body stalls for its whole duration, not while the player, with enough
+// buffered, holds the write in between (a long podcast, a pause).
 type idleResetReader struct {
 	r io.Reader
 	t *time.Timer
 }
 
 func (ir idleResetReader) Read(b []byte) (int, error) {
-	n, err := ir.r.Read(b)
 	ir.t.Reset(segmentBodyIdle)
+	n, err := ir.r.Read(b)
+	ir.t.Stop()
 	return n, err
 }

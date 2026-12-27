@@ -31,6 +31,7 @@ var adminTopics = map[string]http.HandlerFunc{
 	"profiles":  listPileusProfiles,
 	"downloads": listDownloadsAdmin,
 	"remote":    getRemoteStatus,
+	"playlists": listPlaylistsAdmin,
 }
 
 // adminEventsTick is the watcher period. A var for tests.

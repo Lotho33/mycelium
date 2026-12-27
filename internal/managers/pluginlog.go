@@ -35,6 +35,9 @@ type PluginLogBuffer struct {
 	// sure a failing log directory is reported once, not on every retry.
 	sinceOpen  int
 	warnLogged bool
+	// closed is set by Close(): the reopen path is meant to survive a transient
+	// open failure, not to undo a deliberate close.
+	closed bool
 }
 
 func newPluginLogBuffer(pluginID string, maxLines int) *PluginLogBuffer {
@@ -112,6 +115,11 @@ func (b *PluginLogBuffer) Append(line string) {
 
 	b.fileMu.Lock()
 	defer b.fileMu.Unlock()
+	if b.closed {
+		// A hot reload or an unload closes this buffer while an in-flight plugin
+		// call may still log here: reopening would leak an fd nobody owns.
+		return
+	}
 	if b.logFile == nil {
 		// A failed rotation must not silence logging for the rest of the
 		// process: retry the open, throttled so a broken directory does not
@@ -155,6 +163,7 @@ func (b *PluginLogBuffer) Snapshot() (lines []string, total int64) {
 func (b *PluginLogBuffer) Close() {
 	b.fileMu.Lock()
 	defer b.fileMu.Unlock()
+	b.closed = true
 	if b.logFile != nil {
 		b.logFile.Close()
 		b.logFile = nil

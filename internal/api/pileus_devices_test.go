@@ -33,7 +33,7 @@ func setupDeviceAPITestDB(t *testing.T) {
 		t.Fatalf("open test db: %v", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(testDeviceSchema); err != nil {
+	if _, err := db.Exec(testDeviceSchema + "CREATE TABLE watch_history (client_id TEXT, provider_id TEXT, playable_id TEXT);"); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	prev := managers.DB

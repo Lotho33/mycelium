@@ -148,25 +148,28 @@ func seriesCard(lm luaMeta, seriesID string) []byte {
 	return b
 }
 
-// newEpisodesFor lists owner's series with a new episode (see the file
-// comment), most recent first.
-func newEpisodesFor(owner string, now time.Time) ([]*gen.NewEpisode, error) {
-	latest, err := managers.DB.AllSeriesLatest()
-	if err != nil || len(latest) == 0 {
-		return nil, err
+// follow is what a profile's own records say about a series it follows: since
+// when a new episode counts as news for it, and where it got to.
+type follow struct {
+	since         int64
+	season, ep    int32
+	title, poster string
+}
+
+// seriesFollows: the series owner follows — in a list as a series, or watched
+// lately — and where each one got to. list is the owner's whole list; pass nil
+// to read it, or the rows a caller already read (GetMyList reads them anyway).
+func seriesFollows(owner string, list []managers.MyListEntry) (map[[2]string]follow, error) {
+	if list == nil {
+		var err error
+		list, err = managers.DB.GetMyList(owner, "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	watched, err := managers.DB.SeriesWatchState(owner)
 	if err != nil {
 		return nil, err
-	}
-	list, err := managers.DB.GetMyList(owner, "")
-	if err != nil {
-		return nil, err
-	}
-	type follow struct {
-		since         int64
-		season, ep    int32
-		title, poster string
 	}
 	follows := map[[2]string]follow{}
 	for _, e := range list {
@@ -186,8 +189,22 @@ func newEpisodesFor(owner string, now time.Time) ([]*gen.NewEpisode, error) {
 		}
 		follows[k] = f
 	}
+	return follows, nil
+}
+
+// newEpisodeMatch: a followed series with an episode new to the owner — what
+// it got to, and what its plugin reported.
+type newEpisodeMatch struct {
+	key [2]string
+	f   follow
+	l   managers.SeriesLatest
+}
+
+// newEpisodeMatches: the followed series with an episode new to the owner (see
+// the file comment), most recent first.
+func newEpisodeMatches(follows map[[2]string]follow, latest map[[2]string]managers.SeriesLatest, now time.Time) []newEpisodeMatch {
 	cutoff := now.Add(-newEpisodeWindow).Unix()
-	var out []*gen.NewEpisode
+	var out []newEpisodeMatch
 	for k, f := range follows {
 		l, ok := latest[k]
 		if !ok || l.FoundAt == 0 || l.FoundAt < cutoff || l.FoundAt <= f.since {
@@ -196,19 +213,52 @@ func newEpisodesFor(owner string, now time.Time) ([]*gen.NewEpisode, error) {
 		if !managers.EpisodeAfter(l.Season, l.Episode, f.season, f.ep) {
 			continue
 		}
+		out = append(out, newEpisodeMatch{key: k, f: f, l: l})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].l.FoundAt > out[j].l.FoundAt })
+	return out
+}
+
+// newEpisodesFor lists owner's series with a new episode (see the file
+// comment), most recent first. This is the one answer that needs the cards:
+// the badge check doesn't (see newEpisodeSet).
+func newEpisodesFor(owner string, now time.Time) ([]*gen.NewEpisode, error) {
+	// Nothing older than the window can be news, so the rows outside it are not
+	// read at all (SeriesLatestSince reads no card column). The cards themselves
+	// are asked for by key afterwards: the library can hold far more series than
+	// an answer has new episodes.
+	latest, err := managers.DB.SeriesLatestSince(now.Add(-newEpisodeWindow).Unix())
+	if err != nil || len(latest) == 0 {
+		return nil, err
+	}
+	follows, err := seriesFollows(owner, nil)
+	if err != nil {
+		return nil, err
+	}
+	matches := newEpisodeMatches(follows, latest, now)
+	keys := make([][2]string, 0, len(matches))
+	for _, m := range matches {
+		keys = append(keys, m.key)
+	}
+	cards, err := managers.DB.SeriesLatestCards(keys)
+	if err != nil {
+		return nil, err
+	}
+	var out []*gen.NewEpisode
+	for _, m := range matches {
 		ne := &gen.NewEpisode{
-			PluginId: k[0], SeriesId: k[1], Title: f.title, PosterUrl: f.poster,
-			SeasonNumber: l.Season, EpisodeNumber: l.Episode, AirDate: l.AirDate, FoundAt: l.FoundAt,
+			PluginId: m.key[0], SeriesId: m.key[1], Title: m.f.title, PosterUrl: m.f.poster,
+			SeasonNumber: m.l.Season, EpisodeNumber: m.l.Episode, AirDate: m.l.AirDate, FoundAt: m.l.FoundAt,
 		}
-		if len(l.Card) > 0 {
+		if card := cards[m.key]; len(card) > 0 {
 			it := &gen.CatalogItem{}
-			if proto.Unmarshal(l.Card, it) == nil {
-				it.Id, it.Badge = k[1], BadgeNewEpisode
+			if proto.Unmarshal(card, it) == nil {
+				it.Id, it.Badge = m.key[1], BadgeNewEpisode
 				if it.Title == "" {
-					it.Title = f.title
+					it.Title = m.f.title
 				}
 				if it.PosterUrl == "" {
-					it.PosterUrl = f.poster
+					it.PosterUrl = m.f.poster
 				}
 				ne.Item = it
 				// The card keeps the series' numbering from the same check.
@@ -217,20 +267,31 @@ func newEpisodesFor(owner string, now time.Time) ([]*gen.NewEpisode, error) {
 		}
 		out = append(out, ne)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].FoundAt > out[j].FoundAt })
 	return out, nil
 }
 
 // newEpisodeSet: the keys of newEpisodesFor, for badging lists. Errors just
-// mean no badges.
-func newEpisodeSet(owner string) map[[2]string]bool {
-	items, err := newEpisodesFor(owner, time.Now())
+// mean no badges. A badge is a key, not a card: only the latest episodes found
+// in the window are asked for (SeriesLatestSince reads no card column), and a
+// list the caller already read whole is used instead of read again.
+func newEpisodeSet(owner string, list []managers.MyListEntry, whole bool) map[[2]string]bool {
+	if !whole {
+		list = nil // a list filtered by plugin is not the owner's whole list
+	}
+	now := time.Now()
+	follows, err := seriesFollows(owner, list)
 	if err != nil {
 		log.Printf("[new-episodes] %v", err)
+		return map[[2]string]bool{}
 	}
-	set := make(map[[2]string]bool, len(items))
-	for _, it := range items {
-		set[[2]string{it.PluginId, it.SeriesId}] = true
+	latest, err := managers.DB.SeriesLatestSince(now.Add(-newEpisodeWindow).Unix())
+	if err != nil {
+		log.Printf("[new-episodes] %v", err)
+		return map[[2]string]bool{}
+	}
+	set := make(map[[2]string]bool, len(latest))
+	for _, m := range newEpisodeMatches(follows, latest, now) {
+		set[m.key] = true
 	}
 	return set
 }

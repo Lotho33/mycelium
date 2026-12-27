@@ -61,8 +61,8 @@ func Start(addr string, jwtSecret []byte, tlsCert *tls.Certificate) *grpc.Server
 
 	tlsEnabled := tlsCert != nil
 	opts := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(slowRPCUnary, recoverUnary, authInterceptor(authHandler), serverURLUnary, logoMetaUnary),
-		grpc.ChainStreamInterceptor(recoverStream, authStreamInterceptor(authHandler), serverURLStream),
+		grpc.ChainUnaryInterceptor(slowRPCUnary, recoverUnary, authInterceptor(authHandler), clientNetUnary, outboundUnary),
+		grpc.ChainStreamInterceptor(recoverStream, authStreamInterceptor(authHandler), clientNetStream, serverURLStream),
 		// Requests are small (ids, filters, preferences): 1 MiB is ample, and
 		// keeps a device from making the server hold or store 4 MiB blobs.
 		grpc.MaxRecvMsgSize(1 << 20),
@@ -119,6 +119,22 @@ var publicMethods = map[string]bool{
 // a fresh pairing code with fast wrong guesses. Sized for humans.
 var pairingLimiter = newIPRateLimiter(30, 30)
 
+// maxIPRateBuckets caps the bucket table: past it, an address without a bucket
+// is refused until the idle ones are swept, so rotating source addresses can't
+// grow it without bound.
+const maxIPRateBuckets = 20000
+
+// bucketKey is the unit a client is limited by: its IPv4 address, or its
+// IPv6 /64 (one host usually holds a whole /64, so per-address buckets would
+// let it rotate addresses freely).
+func bucketKey(ip string) string {
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() != nil {
+		return ip
+	}
+	return parsed.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
 type ipRateLimiter struct {
 	mu       sync.Mutex
 	buckets  map[string]*ipBucket
@@ -157,10 +173,14 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	b := l.buckets[ip]
+	key := bucketKey(ip)
+	b := l.buckets[key]
 	if b == nil {
+		if len(l.buckets) >= maxIPRateBuckets {
+			return false
+		}
 		b = &ipBucket{tokens: l.capacity, last: now}
-		l.buckets[ip] = b
+		l.buckets[key] = b
 	}
 	b.tokens += now.Sub(b.last).Seconds() * l.rate
 	if b.tokens > l.capacity {
@@ -174,9 +194,39 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
+// trustedForwarder reports whether a connection from ip may have its
+// x-forwarded-for honoured: loopback only — the in-process gRPC-web bridge and
+// a reverse proxy on the same host, which is internal/api's default trust.
+func trustedForwarder(ip string) bool {
+	parsed := net.ParseIP(ip)
+	return parsed != nil && parsed.IsLoopback()
+}
+
+// forwardedClientIP walks an x-forwarded-for chain from the right and returns
+// the first hop outside the trusted proxies: every proxy appends the address it
+// saw, so the entries left of the last trusted hop are whatever the client sent
+// and can be forged. Same rule as internal/api's realIP.
+func forwardedClientIP(values []string) (string, bool) {
+	var hops []string
+	for _, v := range values {
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hops = append(hops, h)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		if !trustedForwarder(hops[i]) || i == 0 {
+			return hops[i], true
+		}
+	}
+	return "", false
+}
+
 // peerIP is the caller's IP for rate limiting. Requests from the in-process
-// gRPC-web bridge arrive from loopback, so for a loopback peer the
-// x-forwarded-for the bridge sets is used.
+// gRPC-web bridge (and from a reverse proxy on this host) arrive from loopback,
+// so for them the x-forwarded-for chain is walked from the right to the caller
+// the last trusted hop saw — the leftmost entry is the client's own.
 func peerIP(ctx context.Context) string {
 	direct := "unknown"
 	if pr, ok := peer.FromContext(ctx); ok && pr.Addr != nil {
@@ -186,14 +236,12 @@ func peerIP(ctx context.Context) string {
 			direct = pr.Addr.String()
 		}
 	}
-	if ip := net.ParseIP(direct); ip != nil && ip.IsLoopback() {
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if xff := md.Get("x-forwarded-for"); len(xff) > 0 && xff[0] != "" {
-				first, _, _ := strings.Cut(xff[0], ",")
-				if first = strings.TrimSpace(first); first != "" {
-					return first
-				}
-			}
+	if !trustedForwarder(direct) {
+		return direct
+	}
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if from, ok := forwardedClientIP(md.Get("x-forwarded-for")); ok {
+			return from
 		}
 	}
 	return direct
@@ -300,6 +348,12 @@ func authenticate(ctx context.Context, auth *AuthHandler, fullMethod string) (co
 		ctx = context.WithValue(ctx, ctxKeyProfileID{}, pid[0])
 	}
 	return ctx, nil
+}
+
+// ContextForCaller is ctx as the interceptor leaves it for a call made by
+// deviceID with profileID.
+func ContextForCaller(ctx context.Context, deviceID, profileID string) context.Context {
+	return context.WithValue(context.WithValue(ctx, ctxKeyDeviceID{}, deviceID), ctxKeyProfileID{}, profileID)
 }
 
 // recoverUnary turns a panic in a handler into an Internal error: grpc-go

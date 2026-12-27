@@ -20,7 +20,11 @@ const rememberRedisTimeout = 2 * time.Second
 
 type rememberFlight struct {
 	done chan struct{}
-	val  []byte // JSON of the result; nil = the leader failed
+	// leader is the state whose fn owns the flight. Its own nested remember on
+	// the same key must not wait on f.done: finish() closes it only after that
+	// fn returns, and that fn is the one blocked in the nested call.
+	leader *lua.LState
+	val    []byte // JSON of the result; nil = the leader failed
 }
 
 type rememberGroup struct {
@@ -31,13 +35,13 @@ type rememberGroup struct {
 var rememberFlights = &rememberGroup{m: map[string]*rememberFlight{}}
 
 // join returns the flight for key and whether the caller leads it.
-func (g *rememberGroup) join(key string) (*rememberFlight, bool) {
+func (g *rememberGroup) join(key string, leader *lua.LState) (*rememberFlight, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if f := g.m[key]; f != nil {
 		return f, false
 	}
-	f := &rememberFlight{done: make(chan struct{})}
+	f := &rememberFlight{done: make(chan struct{}), leader: leader}
 	g.m[key] = f
 	return f, true
 }
@@ -92,21 +96,27 @@ func cacheRememberFunc(opts SDKOpts, scope *callScope, fullKey func(string) stri
 			}
 		}
 
-		f, leader := rememberFlights.join(rk)
+		f, leader := rememberFlights.join(rk, L)
 		if !leader {
-			select {
-			case <-f.done:
-				if f.val != nil {
-					if v, ok := decodeRemembered(L, f.val); ok {
-						L.Push(v)
-						L.Push(lua.LTrue)
-						return 2
+			// Wait for the other state only: this call nested on the key it is
+			// already computing would wait for an f.done that finish() closes
+			// only after the fn it is blocking inside returns.
+			if f.leader != L {
+				select {
+				case <-f.done:
+					if f.val != nil {
+						if v, ok := decodeRemembered(L, f.val); ok {
+							L.Push(v)
+							L.Push(lua.LTrue)
+							return 2
+						}
 					}
+				case <-scope.parentCtx().Done():
+					L.RaiseError("cache.remember %q: call ended while waiting", key)
 				}
-			case <-scope.parentCtx().Done():
-				L.RaiseError("cache.remember %q: call ended while waiting", key)
 			}
-			// The leader failed: compute here, without coalescing.
+			// The leader failed, or this is a nested call on its own key:
+			// compute here, without coalescing.
 			L.Push(fn)
 			L.Call(0, 1)
 			L.Push(lua.LFalse)

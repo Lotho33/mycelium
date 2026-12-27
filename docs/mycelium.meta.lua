@@ -264,6 +264,21 @@ function mycelium.context.set_secret(key, value) end
 ---@return string
 function mycelium.context.get_profile_id() end
 
+--- true when the device behind this call is outside home (it reached the
+--- server on the tailnet); false at home and in calls with no device (tasks).
+---@return boolean
+function mycelium.context.client_remote() end
+
+---@class mycelium.ClientCaps
+---@field hdr boolean the screen shows HDR10
+---@field hevc boolean hardware HEVC Main10 decoding
+---@field max_height integer tallest picture worth sending (2160, 1080…)
+---@field audio string|nil audio codecs it decodes ("aac,ac3,eac3")
+
+--- What the device behind this call can play, or nil when it said nothing.
+---@return mycelium.ClientCaps|nil
+function mycelium.context.client_caps() end
+
 ---@param label "ready"|"syncing"|"needs_config"|"error"
 ---@param detail? string "" clears
 function mycelium.context.set_plugin_status(label, detail) end

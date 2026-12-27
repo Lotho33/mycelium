@@ -388,7 +388,7 @@ func installFromSource(ctx context.Context, p parsedSource, autoUpdate bool) ([]
 			errs = append(errs, label+": "+err.Error())
 			continue
 		}
-		res, ierr := installPluginZip(dl.Path, false)
+		res, ierr := installPluginZip(dl.Path, false, "")
 		os.Remove(dl.Path)
 		if ierr != nil {
 			errs = append(errs, label+": "+ierr.Error())
@@ -492,7 +492,7 @@ func runSourceCheck(ctx context.Context, pid string, src pluginSource, force boo
 	if id != pid {
 		return false, "", "", fmt.Errorf("l'archivio ora contiene il plugin %q, non %q: aggiornamento annullato", id, pid)
 	}
-	res, ierr := installPluginZip(dl.Path, force)
+	res, ierr := installPluginZip(dl.Path, force, pid)
 	if ierr != nil {
 		return false, "", "", ierr
 	}

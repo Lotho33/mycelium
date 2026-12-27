@@ -36,7 +36,8 @@ func setupAuthTestDB(t *testing.T) {
 		t.Fatalf("open test db: %v", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(testDeviceSchema); err != nil {
+	// watch_history: DeleteDevice deletes the device's own progress rows.
+	if _, err := db.Exec(testDeviceSchema + newEpWatchHistory); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	prev := managers.DB

@@ -19,7 +19,8 @@ func myListOwner(ctx context.Context) (string, error) {
 		owner = "unknown"
 	}
 	if pid := profileIDFromCtx(ctx); pid != "" {
-		if !profileExists(pid) {
+		// Cached (profileState): the interceptor checked this row on the way in.
+		if exists, _, err := profileState(pid); err != nil || !exists {
 			return "", status.Error(codes.NotFound, "unknown profile")
 		}
 		owner = pid
@@ -38,7 +39,16 @@ func (h *MediaHandler) GetMyList(ctx context.Context, req *gen.MyListRequest) (*
 		return nil, status.Error(codes.Internal, "lettura della lista non riuscita")
 	}
 	items := make([]*gen.MyListItem, 0, len(entries))
-	news := newEpisodeSet(owner)
+	// Only a series row can carry the badge: a list without one needs no
+	// new-episode check at all. Its rows are reused when the call didn't
+	// filter by plugin.
+	var news map[[2]string]bool
+	for _, e := range entries {
+		if e.MediaType == "series" {
+			news = newEpisodeSet(owner, entries, req.PluginId == "")
+			break
+		}
+	}
 	for _, e := range entries {
 		badge := ""
 		if news[[2]string{e.PluginID, e.MediaID}] {

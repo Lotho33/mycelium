@@ -197,7 +197,7 @@ func (h *MediaHandler) WarmStream(ctx context.Context, req *gen.WarmStreamReques
 		return nil, status.Error(codes.InvalidArgument, "plugin_id e stream_id obbligatori")
 	}
 	pluginID, streamID := req.PluginId, req.StreamId
-	key := resolveFlightKey(pluginID, streamID)
+	key := resolveFlightKeyCtx(ctx, pluginID, streamID)
 	// Skips are only counted (dashboard), not logged: a client calling in a
 	// loop would flood the log.
 	skip := func(reason string) (*gen.WarmStreamResponse, error) {

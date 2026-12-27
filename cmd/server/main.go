@@ -39,9 +39,9 @@ func applyMemoryLimit() {
 	debug.SetMemoryLimit(defaultMemLimitBytes)
 }
 
-// init makes every DNS lookup of the process go to public resolvers over
-// IPv4 UDP (net.DefaultResolver and http.DefaultTransport), bypassing a
-// possibly broken local resolver.
+// init makes every DNS lookup of the process go to public resolvers over IPv4
+// (net.DefaultResolver and http.DefaultTransport), bypassing a possibly broken
+// local resolver.
 func init() {
 	// Alternate the server per dial: the Go resolver dials again on each retry,
 	// so a filtered server doesn't break every lookup.
@@ -52,7 +52,16 @@ func init() {
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			d := &net.Dialer{Timeout: 5 * time.Second}
 			server := dnsServers[int(dnsNext.Add(1)-1)%len(dnsServers)]
-			return d.DialContext(ctx, "udp4", server)
+			// Honour network: an answer that doesn't fit in the UDP datagram
+			// (TC=1) is retried by the resolver over TCP, and a Dial that
+			// always returned a UDP socket would hand back that truncated
+			// answer as if it were complete.
+			if network != "udp" {
+				network = "tcp4"
+			} else {
+				network = "udp4"
+			}
+			return d.DialContext(ctx, network, server)
 		},
 	}
 	net.DefaultResolver = cfResolver
@@ -126,6 +135,8 @@ func maxRequestBody(p string) int64 {
 		return 64 << 20
 	case p == "/admin/backup/inspect", p == "/setup/restore/inspect":
 		return api.MaxBackupUpload
+	case p == "/admin/playlist-imports":
+		return api.ImportMaxUpload
 	case strings.HasPrefix(p, "/admin/pileus/profiles/") && strings.HasSuffix(p, "/avatar"):
 		return 11 << 20
 	case strings.HasPrefix(p, "/admin/lua-plugins/file/"):
@@ -238,6 +249,7 @@ func main() {
 	}
 	// Search filters ready before the first client asks (see GetSearchFilters).
 	pileus.WarmAllSearchFilters()
+	pileus.LoadPlaylistImports()
 	// Master secret for the device JWTs, the proxy-URL signature and the admin
 	// session cookie.
 	jwtSecret := loadOrCreateJWTSecret()

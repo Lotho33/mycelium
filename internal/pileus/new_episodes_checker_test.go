@@ -299,16 +299,16 @@ func TestNewEpisodeSet(t *testing.T) {
 		"p", "s1", 1, 5, "2026-12-01", now.Unix()-2*day, now.Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if set := newEpisodeSet("a"); len(set) != 1 || !set[[2]string{"p", "s1"}] {
+	if set := newEpisodeSet("a", nil, false); len(set) != 1 || !set[[2]string{"p", "s1"}] {
 		t.Errorf("newEpisodeSet(a) = %v; want only p/s1", set)
 	}
-	if other := newEpisodeSet("b"); len(other) != 0 {
+	if other := newEpisodeSet("b", nil, false); len(other) != 0 {
 		t.Errorf("newEpisodeSet(b) = %v; want empty", other)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if broken := newEpisodeSet("a"); len(broken) != 0 {
+	if broken := newEpisodeSet("a", nil, false); len(broken) != 0 {
 		t.Errorf("newEpisodeSet on a closed DB = %v; want empty", broken)
 	}
 }

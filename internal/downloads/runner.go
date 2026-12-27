@@ -711,16 +711,27 @@ func (m *Manager) mux(ctx context.Context, b *blob, locals []*localInput, work, 
 		return fmt.Errorf("avvio ffmpeg: %w", err)
 	}
 	const keepBehind = 30.0 // seconds of segments kept behind ffmpeg's position
+	// One cursor per input: res is in playlist order with End growing, so each
+	// resource is looked at once, not once per progress line (a long job has
+	// thousands of lines and thousands of segments).
+	cursors := make([]int, len(locals))
 	progressTracker{onUpdate: func(outSec float64, size int64, end bool) {
 		if !upgrade && dur > 0 {
 			frac := fetchProgressShare + (1-fetchProgressShare)*min(1, outSec/dur)
 			m.setProgress(b.ID, min(0.999, frac), fetched)
 		}
-		for _, li := range locals {
-			for _, r := range li.res {
-				if r.Kind == "segment" && r.End > 0 && r.End < outSec-keepBehind {
-					_ = os.Remove(filepath.Join(work, r.Name))
+		for i, li := range locals {
+			for n := cursors[i]; n < len(li.res); n++ {
+				r := li.res[n]
+				if r.Kind != "segment" || r.End <= 0 {
+					cursors[i] = n + 1 // keys and init sections are never deleted
+					continue
 				}
+				if r.End >= outSec-keepBehind {
+					break // playlist order: nothing further is due yet
+				}
+				_ = os.Remove(filepath.Join(work, r.Name))
+				cursors[i] = n + 1
 			}
 		}
 	}}.consume(stdout)

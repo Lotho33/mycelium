@@ -119,7 +119,16 @@ func (m *Manager) Stop() {
 	case <-done:
 	case <-time.After(stopTimeout):
 		log.Printf("[remote] arresto del nodo oltre 15s, si prosegue")
+		return
 	}
+	// A run that already ended on its own (a failed start) left its ctx
+	// alive, so the reset on its way out never ran: the node is gone now,
+	// report it, or the last error would be shown with the feature off.
+	m.mu.Lock()
+	if m.done == done && m.status.State != StateDisabled {
+		m.status = Status{State: StateDisabled, Hostname: m.cfg.Hostname, ControlURL: m.cfg.ControlURL}
+	}
+	m.mu.Unlock()
 }
 
 // closing reports whether a node is still finishing its shutdown (Stop gave
@@ -140,7 +149,9 @@ func (m *Manager) closing() bool {
 // may be unreachable), stops it and wipes its state, so the next start asks
 // for a new login and creates a new machine. A node that hasn't finished
 // closing is left alone (its state may still be written to): the logout
-// reports an error instead of wiping the dir under it.
+// reports an error instead of wiping the dir under it. With no node of its
+// own and another Tailscale on the machine, the dir is that daemon's, not
+// mine: the logout reports an error instead of deleting its state.
 func (m *Manager) Logout(ctx context.Context) error {
 	m.mu.Lock()
 	lc := m.lc
@@ -157,6 +168,15 @@ func (m *Manager) Logout(ctx context.Context) error {
 	m.mu.Unlock()
 	if stillClosing {
 		return errors.New("il nodo sta ancora chiudendo: lo stato non è stato cancellato, riprova")
+	}
+	// States external and host_tailscale: the machine's Tailscale is another
+	// daemon, and in the appliance stacks it keeps its state in this very
+	// directory (see StateHostTailscale), so wiping it would delete a node
+	// that is still using it — its identity and address would be lost.
+	if lc == nil && m.cfg.Dir != "" {
+		if ifc := hostTailscale(); ifc != "" {
+			return fmt.Errorf("un Tailscale è già attivo su questa macchina (%s): %s non è lo stato di mycelium, non cancellato", ifc, m.cfg.Dir)
+		}
 	}
 	if err := wipeDir(m.cfg.Dir); err != nil {
 		return err

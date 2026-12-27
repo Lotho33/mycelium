@@ -34,9 +34,10 @@ func TestPeerIP_TrustsXFFOnlyFromLoopback(t *testing.T) {
 		return ctx
 	}
 
-	// Loopback peer (the gRPC-web bridge) → trust the forwarded client IP.
-	if got := peerIP(mkCtx("127.0.0.1:5555", "9.9.9.9, 10.0.0.1")); got != "9.9.9.9" {
-		t.Errorf("loopback peer: peerIP = %q, want 9.9.9.9", got)
+	// Loopback peer (the gRPC-web bridge) → trust the forwarded client IP, and
+	// in a chain the rightmost non-trusted hop: the leftmost is the client's own.
+	if got := peerIP(mkCtx("127.0.0.1:5555", "9.9.9.9, 10.0.0.1")); got != "10.0.0.1" {
+		t.Errorf("loopback peer: peerIP = %q, want 10.0.0.1", got)
 	}
 	// Non-loopback peer → ignore any forwarded-for, use the real socket IP.
 	if got := peerIP(mkCtx("203.0.113.7:5555", "9.9.9.9")); got != "203.0.113.7" {

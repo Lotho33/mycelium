@@ -495,26 +495,6 @@ type TrustedDeviceInfo struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
-func listTrustedDevices(profileID string) ([]TrustedDeviceInfo, error) {
-	rows, err := managers.DB.Query(
-		`SELECT t.device_id, COALESCE(d.label,''), COALESCE(strftime('%s',t.created_at),'0')
-		 FROM pileus_profile_trust t LEFT JOIN pileus_devices d ON d.device_id=t.device_id
-		 WHERE t.profile_id=? ORDER BY t.created_at`, profileID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []TrustedDeviceInfo{}
-	for rows.Next() {
-		var t TrustedDeviceInfo
-		if err := rows.Scan(&t.DeviceID, &t.Label, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
 // SetProfilePinAdmin sets or (pin "") removes a profile's PIN from the
 // dashboard, without the current PIN: the admin is the recovery path.
 func SetProfilePinAdmin(profileID, pin string) error {

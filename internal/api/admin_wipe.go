@@ -43,33 +43,63 @@ func wipeProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profRes, err := managers.DB.Exec(`DELETE FROM pileus_profiles`)
+	// Every DELETE goes in one transaction, and the first error stops the wipe:
+	// a half-done one must not answer success while "La mia lista" and the
+	// per-profile secrets are still there. Nothing else is touched until it is
+	// all committed.
+	tx, err := managers.DB.Begin()
 	if err != nil {
 		http.Error(w, "db error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	_ = os.RemoveAll(core.AppPath("data", "avatars"))
+	defer tx.Rollback() // no-op once Commit succeeds
+
+	profRes, err := tx.Exec(`DELETE FROM pileus_profiles`)
+	if err != nil {
+		http.Error(w, "db error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	// Profile PIN trusts go with the profiles (one-off sessions live in memory).
-	if _, err := managers.DB.Exec(`DELETE FROM pileus_profile_trust`); err != nil {
-		log.Printf("[admin] wipe profiles: profile trust: %v", err)
+	if _, err := tx.Exec(`DELETE FROM pileus_profile_trust`); err != nil {
+		http.Error(w, "db error (profile trust): "+err.Error(), http.StatusInternalServerError)
+		return
 	}
-	pileus.ResetAllProfileAccess()
-	downloads.M.DeleteProfileOwned()
-	histRes, err := managers.DB.Exec(`DELETE FROM watch_history`)
+	histRes, err := tx.Exec(`DELETE FROM watch_history`)
 	if err != nil {
 		http.Error(w, "db error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	nProf, _ := profRes.RowsAffected()
-	nHist, _ := histRes.RowsAffected()
 	// "La mia lista" is per profile too.
-	if _, err := managers.DB.Exec(`DELETE FROM my_list`); err != nil {
-		log.Printf("[admin] wipe profiles: my_list: %v", err)
+	if _, err := tx.Exec(`DELETE FROM my_list`); err != nil {
+		http.Error(w, "db error (my_list): "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// So do their playlists and the imports still going.
+	for _, table := range []string{"playlists", "playlist_imports"} {
+		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
+			http.Error(w, "db error ("+table+"): "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM plugin_secrets`); err != nil {
+		http.Error(w, "db error (plugin secrets): "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "db error (commit): "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Stops an import under way, and drops what it wrote meanwhile.
+	if err := pileus.DeleteAllPlaylists(); err != nil {
+		log.Printf("[admin] wipe profiles: playlists: %v", err)
 	}
 
-	if _, err := managers.DB.DeleteAllPluginSecrets(); err != nil {
-		log.Printf("[admin] wipe profiles: plugin secrets: %v", err)
-	}
+	_ = os.RemoveAll(core.AppPath("data", "avatars"))
+	pileus.ResetAllProfileAccess()
+	downloads.M.DeleteProfileOwned()
+	nProf, _ := profRes.RowsAffected()
+	nHist, _ := histRes.RowsAffected()
+
 	var nRedis int
 	if managers.Redis != nil {
 		nRedis, _ = managers.Redis.DelByPattern(r.Context(), "mycelium:plugin:*:user:*:secrets")

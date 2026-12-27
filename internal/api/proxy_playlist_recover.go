@@ -221,6 +221,12 @@ type reResolveEntry struct {
 	url     string
 	headers map[string]string
 	err     error
+	// perProfile: the plugin used viewer's own profile data, so the result is only
+	// for that profile.
+	perProfile bool
+	// perDevice: it looked at viewer's device, so only for devices alike.
+	perDevice bool
+	viewer    pileus.Viewer
 }
 
 var (
@@ -228,27 +234,35 @@ var (
 	reResolveCache = map[string]*reResolveEntry{}
 )
 
-// sessionProfile is the profile behind a /proxy uid — the playback session
+// sessionViewer is the profile and device behind a /proxy uid — the playback session
 // ResolveStream registered, or a download's owner (managers.ProxyOwners) —
-// "" when unknown (URLs minted before a restart).
-func sessionProfile(uidRaw string) string {
+// empty when unknown (URLs minted before a restart).
+func sessionViewer(uidRaw string) pileus.Viewer {
 	if uidRaw == "" {
-		return ""
+		return pileus.Viewer{}
 	}
 	if s, ok := managers.Sessions.Get(uidRaw); ok {
-		return s.ProfileID
+		return pileus.Viewer{ProfileID: s.ProfileID, Remote: s.Remote, Caps: s.Caps}
 	}
 	if pid, ok := managers.ProxyOwners.Profile(uidRaw); ok {
-		return pid
+		return pileus.Viewer{ProfileID: pid}
 	}
-	return ""
+	return pileus.Viewer{}
 }
 
-// reResolveShared is reResolveLua coalesced per sid and profile: concurrent
+// reResolveShared is reResolveLua coalesced per sid and viewer: concurrent
 // callers wait for one call, and its result is reused for
-// reResolveCooldown. The profile is in the key: per-profile plugin logins
-// give different URLs.
-func reResolveShared(sidRaw, profileID string) (string, map[string]string, error) {
+// reResolveCooldown. Profile and device are in the key: a plugin login or what
+// the device can play give different URLs. Players of a shared live link have one
+// entry instead, so they all move to the same new link.
+func reResolveShared(sidRaw string, v pileus.Viewer) (string, map[string]string, error) {
+	pluginID, sourceID, ok := decodeSid(sidRaw)
+	key := sidRaw + "\x00" + v.ProfileID + v.DeviceKey()
+	if ok {
+		if group, shared := pileus.LiveShareGroup(pluginID, sourceID, v); shared {
+			key = "live\x00" + group
+		}
+	}
 	reResolveMu.Lock()
 	now := time.Now()
 	for k, e := range reResolveCache {
@@ -260,7 +274,6 @@ func reResolveShared(sidRaw, profileID string) (string, map[string]string, error
 			}
 		}
 	}
-	key := sidRaw + "\x00" + profileID
 	e := reResolveCache[key]
 	if e == nil {
 		e = &reResolveEntry{}
@@ -270,18 +283,19 @@ func reResolveShared(sidRaw, profileID string) (string, map[string]string, error
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.at.IsZero() && time.Since(e.at) < reResolveCooldown {
+	if !e.at.IsZero() && time.Since(e.at) < reResolveCooldown &&
+		(!e.perProfile || e.viewer.ProfileID == v.ProfileID) && (!e.perDevice || e.viewer.DeviceKey() == v.DeviceKey()) {
 		return e.url, e.headers, e.err
 	}
-	pluginID, sourceID, ok := decodeSid(sidRaw)
+	e.viewer, e.perProfile, e.perDevice = v, false, false
 	if !ok {
 		e.url, e.headers, e.err = "", nil, errors.New("sid non valido")
 	} else {
-		e.url, e.headers, e.err = reResolveLua(pluginID, sourceID, profileID)
+		e.url, e.headers, e.perProfile, e.perDevice, e.err = reResolveLua(pluginID, sourceID, v)
 		if e.err == nil {
 			// Plays that reuse this live stream's shared link get the fresh one,
 			// not the one whose token just expired.
-			pileus.RefreshLiveShare(pluginID, sourceID, e.url, e.headers)
+			pileus.RefreshLiveShare(pluginID, sourceID, v, e.url, e.headers, e.perProfile, e.perDevice)
 		}
 	}
 	e.at = time.Now()
@@ -299,34 +313,39 @@ func decodeSid(sidRaw string) (pluginID, sourceID string, ok bool) {
 }
 
 // reResolveLua calls the plugin's resolve_stream again with force_refresh,
-// under the playback's profile, so the plugin hands out a fresh token.
-func reResolveLua(pluginID, sourceID, profileID string) (string, map[string]string, error) {
+// for the playback's profile and device, so the plugin hands out a fresh token.
+// perProfile, perDevice: it used that profile's own data, or looked at the
+// device, to get it.
+func reResolveLua(pluginID, sourceID string, v pileus.Viewer) (link string, headers map[string]string, perProfile, perDevice bool, err error) {
 	if !engine.LuaPlugins.Has(pluginID) {
-		return "", nil, fmt.Errorf("plugin %q non trovato", pluginID)
+		return "", nil, false, false, fmt.Errorf("plugin %q non trovato", pluginID)
 	}
 	// A stopped plugin must not run Lua.
 	if !engine.LuaPlugins.IsOperational(pluginID) {
-		return "", nil, fmt.Errorf("plugin %q non operativo", pluginID)
+		return "", nil, false, false, fmt.Errorf("plugin %q non operativo", pluginID)
 	}
-	b, err := engine.LuaPlugins.CallEntrypointJSON(pluginID, engine.EPResolveStream, map[string]any{
+	ctx, profileUsed := engine.WithProfileUse(v.Context(context.Background()))
+	ctx, deviceUsed := engine.WithDeviceUse(ctx)
+	b, err := engine.LuaPlugins.CallEntrypointJSONCtx(ctx, pluginID, engine.EPResolveStream, map[string]any{
 		"stream_id":     sourceID,
 		"force_refresh": true,
-	}, profileID)
+	}, v.ProfileID)
+	perProfile, perDevice = profileUsed.Load(), deviceUsed.Load()
 	if err != nil {
-		return "", nil, err
+		return "", nil, perProfile, perDevice, err
 	}
 	var result struct {
 		URL     string            `json:"url"`
 		Headers map[string]string `json:"headers"`
 	}
 	if err := json.Unmarshal(b, &result); err != nil {
-		return "", nil, fmt.Errorf("risultato lua non valido: %w", err)
+		return "", nil, perProfile, perDevice, fmt.Errorf("risultato lua non valido: %w", err)
 	}
 	if result.URL == "" {
-		return "", nil, errors.New("risultato lua senza url")
+		return "", nil, perProfile, perDevice, errors.New("risultato lua senza url")
 	}
 	// Sniffed header names can be lowercase; everything downstream is canonical.
-	return result.URL, canonicalHeaderKeys(result.Headers), nil
+	return result.URL, canonicalHeaderKeys(result.Headers), perProfile, perDevice, nil
 }
 
 // remapFromHeaders encodes resolved headers the way the proxy query carries
@@ -358,8 +377,8 @@ func topRemapKey(origURL, cookiesRaw, xhdrRaw string) string {
 // recoverTopPlaylist re-resolves the stream behind sidRaw and fetches the new
 // top-level playlist (master or media) in place of the one remembered under
 // remapKey (topRemapKey), for later reloads.
-func recoverTopPlaylist(client *http.Client, sidRaw, profileID, remapKey string, useVPN bool, egr string) (playlistRemap, []byte, error) {
-	newURL, headers, err := reResolveShared(sidRaw, profileID)
+func recoverTopPlaylist(client *http.Client, sidRaw string, v pileus.Viewer, remapKey string, useVPN bool, egr string) (playlistRemap, []byte, error) {
+	newURL, headers, err := reResolveShared(sidRaw, v)
 	if err != nil {
 		return playlistRemap{}, nil, fmt.Errorf("re-resolve: %w", err)
 	}
@@ -375,12 +394,12 @@ func recoverTopPlaylist(client *http.Client, sidRaw, profileID, remapKey string,
 // recoverChildPlaylist re-resolves the stream behind sidRaw and fetches child
 // vi of the fresh master (or the resolved URL itself when it is already a
 // media playlist). On success the new upstream is remembered for origURL.
-func recoverChildPlaylist(client *http.Client, sidRaw, profileID, vi, origURL string, useVPN bool, egr string) (playlistRemap, []byte, error) {
+func recoverChildPlaylist(client *http.Client, sidRaw string, v pileus.Viewer, vi, origURL string, useVPN bool, egr string) (playlistRemap, []byte, error) {
 	idx, err := strconv.Atoi(vi)
 	if err != nil || idx < 0 {
 		return playlistRemap{}, nil, fmt.Errorf("vi non valido %q", vi)
 	}
-	newURL, headers, err := reResolveShared(sidRaw, profileID)
+	newURL, headers, err := reResolveShared(sidRaw, v)
 	if err != nil {
 		return playlistRemap{}, nil, fmt.Errorf("re-resolve: %w", err)
 	}
@@ -396,7 +415,10 @@ func recoverChildPlaylist(client *http.Client, sidRaw, profileID, vi, origURL st
 		if idx >= len(children) {
 			return playlistRemap{}, nil, fmt.Errorf("il nuovo master ha %d figli, richiesto vi=%d", len(children), idx)
 		}
-		rm.url = children[idx]
+		// The re-resolve's #mpk= key rides along the child as it does on every
+		// URL the proxy rewrites: without it ProxyPlaylist would have no key and
+		// would proxy a sealed variant's ciphertext as segment URLs.
+		rm.url = children[idx] + core.PlaylistSealFragment(newURL)
 		content, err = fetchUpstreamPlaylist(client, rm.url, rm.origin, rm.cookiesRaw, rm.xhdrRaw, useVPN, egr)
 		if err != nil {
 			return playlistRemap{}, nil, fmt.Errorf("fetch nuova variante: %w", err)

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -75,12 +76,12 @@ var (
 	entries map[string]*entry
 	pending = map[string]bool{}
 	dirty   bool
-	// Forget starts a new generation: a measurement that began before the wipe
-	// is dropped when it comes back instead of writing back what was removed.
+	// Forget starts a new generation: work that began before the wipe (queued
+	// or in flight) is dropped instead of writing back what was removed.
 	generation uint64
 
 	startOnce sync.Once
-	queue     chan string
+	queue     chan queueItem
 
 	// Overridable in tests.
 	// storePath "" = memory only (tests never touch data/).
@@ -125,12 +126,20 @@ func Lookup(raw string) (Meta, bool) {
 func start() {
 	startOnce.Do(func() {
 		load()
-		queue = make(chan string, queueSize)
+		queue = make(chan queueItem, queueSize)
 		for i := 0; i < workers; i++ {
 			core.SafeGo("logometa/worker", worker)
 		}
 		core.SafeGo("logometa/saver", saver)
 	})
+}
+
+// queueItem carries the generation of the moment the URL was queued: a URL
+// that waited in the queue across a Forget() is dropped instead of being
+// fetched (and saved) after the wipe.
+type queueItem struct {
+	url string
+	gen uint64
 }
 
 func enqueue(u string) {
@@ -140,9 +149,10 @@ func enqueue(u string) {
 		return
 	}
 	pending[u] = true
+	gen := generation
 	mu.Unlock()
 	select {
-	case queue <- u:
+	case queue <- queueItem{url: u, gen: gen}:
 	default:
 		// Full: drop it, the next response asking for it queues it again.
 		mu.Lock()
@@ -152,28 +162,64 @@ func enqueue(u string) {
 }
 
 func worker() {
-	for u := range queue {
+	for item := range queue {
 		// One bad logo must not end this goroutine (SafeGo would not restart
-		// it and the whole queue would stall) nor leave u pending.
+		// it and the whole queue would stall) nor leave the URL pending.
 		func() {
-			defer core.Guard("logometa/measure " + shortURL(u))
-			measure(u)
+			defer core.Guard("logometa/measure " + shortURL(item.url))
+			measure(item.url, item.gen)
 		}()
 	}
 }
 
-func measure(u string) {
+// drainQueue empties the queue so pre-wipe URLs stop taking a buffer slot:
+// the workers would drop them by generation too, just later. A URL queued
+// while draining loses its pending mark (a duplicated measurement at worst,
+// never one dropped for good).
+func drainQueue() {
+	for {
+		select {
+		case item := <-queue:
+			mu.Lock()
+			delete(pending, item.url)
+			mu.Unlock()
+		default:
+			return
+		}
+	}
+}
+
+func measure(u string, queuedGen uint64) {
 	e := &entry{At: now().Unix()}
-	// Pending is cleared even when the measurement panics: a URL left pending
-	// is dropped by enqueue for good.
+	// The entry is written even when a decoder panics on malformed input (a
+	// colour oksvg cannot parse, an animation with no frame): the worker's
+	// Guard would only log it, and without an entry every response carrying
+	// the logo queues the URL again, downloads it again and panics again. It
+	// becomes a negative entry, remembered for failTTL like any decode error.
+	// Pending is cleared too: a URL left pending is dropped by enqueue for good.
+	gen := queuedGen
 	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[logometa] %s: panic while measuring: %v\n%s", shortURL(u), r, debug.Stack())
+			e.Fail = "panic"
+		}
 		mu.Lock()
+		if gen == generation { // wiped meanwhile: the measurement is not kept
+			entries[u] = e
+			dirty = true
+			if len(entries) > maxEntries {
+				evictOldest()
+			}
+		}
 		delete(pending, u)
 		mu.Unlock()
 	}()
 	mu.RLock()
-	gen := generation
+	gen = generation
 	mu.RUnlock()
+	if gen != queuedGen { // wiped while this URL waited in the queue
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	img, err := fetch(ctx, u)
 	cancel()
@@ -185,15 +231,6 @@ func measure(u string) {
 	} else {
 		e.Meta = Analyze(img)
 	}
-	mu.Lock()
-	if gen == generation { // wiped meanwhile: the measurement is not kept
-		entries[u] = e
-		dirty = true
-		if len(entries) > maxEntries {
-			evictOldest()
-		}
-	}
-	mu.Unlock()
 }
 
 // evictOldest drops the oldest tenth of the entries. mu held.
@@ -339,6 +376,9 @@ func save() {
 	// Cleared here, under the same lock as the snapshot: a measurement that
 	// lands while the file is written sets it again and is saved next time.
 	dirty = false
+	// The generation this snapshot belongs to (see the check before the
+	// rename): a Forget() while the file is written invalidates it.
+	gen := generation
 	mu.Unlock()
 	p := storePath()
 	if err == nil && p == "" {
@@ -350,6 +390,16 @@ func save() {
 	if err == nil {
 		tmp := p + ".tmp"
 		if err = os.WriteFile(tmp, data, 0o644); err == nil {
+			// A Forget() during the write dropped this snapshot: renaming it
+			// would put back on disk what the wipe just removed. dirty is set
+			// again by Forget, so the (now empty) entries are saved next tick.
+			mu.Lock()
+			stale := gen != generation
+			mu.Unlock()
+			if stale {
+				_ = os.Remove(tmp)
+				return
+			}
 			err = os.Rename(tmp, p)
 		}
 		if err != nil {
@@ -373,8 +423,10 @@ func Forget() {
 	generation++
 	dirty = true
 	mu.Unlock()
+	drainQueue()
 	if p := storePath(); p != "" {
 		_ = os.Remove(p)
+		_ = os.Remove(p + ".tmp") // a save() interrupted halfway
 	}
 }
 

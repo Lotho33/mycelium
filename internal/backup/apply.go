@@ -282,17 +282,22 @@ func dbCopies(plugins, profiles []string, devices bool) []managers.TableCopy {
 		out = append(out, managers.TableCopy{Table: "watch_history", Where: w, Args: a})
 		w, a = in("owner_id", profiles)
 		out = append(out, managers.TableCopy{Table: "my_list", Where: w, Args: a})
+		out = append(out, managers.TableCopy{Table: "playlists", Where: w, Args: a})
 	}
 	if devices {
 		const devs = `(SELECT device_id FROM bk.pileus_devices)`
 		out = append(out,
-			// A device revoked on this server stays revoked: INSERT OR REPLACE
-			// would overwrite the local revoked_at/token_gen with the backup's
-			// older (still active) ones, resurrecting the device.
-			managers.TableCopy{Table: "pileus_devices", Where: "device_id NOT IN (SELECT device_id FROM main.pileus_devices WHERE revoked_at IS NOT NULL)"},
+			// A device this server still knows keeps its own revoked_at and
+			// token_gen: the backup's are older, and overwriting them would
+			// revive a device revoked here or, worse, invalidate the JWT of an
+			// active one (a re-pairing rotates token_gen without touching
+			// revoked_at, so the row is not skipped by the revoked-only rule).
+			// A device missing here is imported whole, backup values included.
+			managers.TableCopy{Table: "pileus_devices", Where: "device_id NOT IN (SELECT device_id FROM main.pileus_devices WHERE revoked_at IS NOT NULL)", Keep: []string{"revoked_at", "token_gen"}},
 			// History and lists of clients that use no profile.
 			managers.TableCopy{Table: "watch_history", Where: "client_id IN " + devs},
 			managers.TableCopy{Table: "my_list", Where: "owner_id IN " + devs},
+			managers.TableCopy{Table: "playlists", Where: "owner_id IN " + devs},
 		)
 		if len(profiles) > 0 {
 			w, a := in("profile_id", profiles)

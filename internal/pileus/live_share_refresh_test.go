@@ -8,22 +8,22 @@ func TestRefreshLiveShare(t *testing.T) {
 	defer func() { shareLiveEnabled = orig }()
 
 	// No shared link yet: nothing to refresh, nothing created.
-	RefreshLiveShare("p", "s-none", "https://x/new.m3u8", nil)
+	RefreshLiveShare("p", "s-none", Viewer{}, "https://x/new.m3u8", nil, false, false)
 	liveShares.Lock()
-	_, created := liveShares.m[resolveFlightKey("p", "s-none")]
+	_, created := liveShares.m[resolveFlightKey("p", "s-none", "")]
 	liveShares.Unlock()
 	if created {
 		t.Fatal("refresh created a share")
 	}
 
-	key := resolveFlightKey("p", "s1")
+	key := resolveFlightKey("p", "s1", "")
 	old := &ResolvedStream{URL: "https://x/live.m3u8?t=old", IsLive: true, Extra: map[string]string{"k": "v"}}
 	liveShares.Lock()
 	liveShares.m[key] = liveShare{pluginID: "p", streamID: "s1", rs: old}
 	liveShares.Unlock()
 	defer func() { liveShares.Lock(); delete(liveShares.m, key); liveShares.Unlock() }()
 
-	RefreshLiveShare("p", "s1", "https://x/live.m3u8?t=new", map[string]string{"Referer": "https://r/"})
+	RefreshLiveShare("p", "s1", Viewer{}, "https://x/live.m3u8?t=new", map[string]string{"Referer": "https://r/"}, false, false)
 	liveShares.Lock()
 	got := liveShares.m[key].rs
 	liveShares.Unlock()

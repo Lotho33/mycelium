@@ -1,11 +1,7 @@
 package pileus
 
 import (
-	"context"
-
 	gen "github.com/Lotho33/stipes-sdk/sdk/gen"
-	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"mycelium/internal/logometa"
@@ -15,42 +11,11 @@ import (
 // MovieDetails, SeriesDetails, MyListItem) gets logo_meta filled from the
 // core's measurements on the way out, so plugins don't analyse logos
 // themselves. A logo not measured yet is queued and the field stays unset
-// in this response. Responses can be shared with caches: a message is cloned
-// before it is changed, and only when there is something to add.
+// in this response. Filling is part of the outbound pass (server_urls.go):
+// the logo job rides along that pass' walk as a hook on every message it
+// enters, so a page is not walked a second time for it.
 
 var logoMetaName = (&gen.LogoMeta{}).ProtoReflect().Descriptor().FullName()
-
-func logoMetaUnary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	resp, err := handler(ctx, req)
-	if err == nil {
-		if m, ok := resp.(proto.Message); ok {
-			resp = fillLogoMeta(m)
-		}
-	}
-	return resp, err
-}
-
-func fillLogoMeta(m proto.Message) proto.Message {
-	if m == nil {
-		return m
-	}
-	found := false
-	walkLogos(m.ProtoReflect(), func(msg protoreflect.Message, metaFD protoreflect.FieldDescriptor, url string) {
-		if _, ok := logometa.Lookup(url); ok {
-			found = true
-		}
-	})
-	if !found {
-		return m
-	}
-	c := proto.Clone(m)
-	walkLogos(c.ProtoReflect(), func(msg protoreflect.Message, metaFD protoreflect.FieldDescriptor, url string) {
-		if lm, ok := logometa.Lookup(url); ok {
-			msg.Set(metaFD, protoreflect.ValueOfMessage(toProto(lm).ProtoReflect()))
-		}
-	})
-	return c
-}
 
 func toProto(m logometa.Meta) *gen.LogoMeta {
 	return &gen.LogoMeta{
@@ -67,36 +32,29 @@ func toProto(m logometa.Meta) *gen.LogoMeta {
 	}
 }
 
-// walkLogos calls fn for every message in m (m included) that has a
-// non-empty logo_url and an unset logo_meta field.
-func walkLogos(m protoreflect.Message, fn func(msg protoreflect.Message, metaFD protoreflect.FieldDescriptor, url string)) {
+// logoOut reports whether m holds a logo the core has measured, and with
+// write returns the write that sets its measurements on m. m is left alone
+// otherwise: an unmeasured logo is queued by the Lookup and the field stays
+// unset in this response.
+func logoOut(m protoreflect.Message, write bool) (bool, func()) {
 	fields := m.Descriptor().Fields()
-	if urlFD, metaFD := fields.ByName("logo_url"), fields.ByName("logo_meta"); urlFD != nil && metaFD != nil &&
-		urlFD.Kind() == protoreflect.StringKind && metaFD.Message() != nil && metaFD.Message().FullName() == logoMetaName {
-		if u := m.Get(urlFD).String(); u != "" && !m.Has(metaFD) {
-			fn(m, metaFD, u)
-		}
+	urlFD, metaFD := fields.ByName("logo_url"), fields.ByName("logo_meta")
+	if urlFD == nil || metaFD == nil || urlFD.Kind() != protoreflect.StringKind ||
+		metaFD.Message() == nil || metaFD.Message().FullName() != logoMetaName {
+		return false, nil
 	}
-	// Only children are changed while ranging over m, never m itself.
-	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		switch {
-		case fd.IsMap():
-			if fd.MapValue().Kind() == protoreflect.MessageKind {
-				v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
-					walkLogos(mv.Message(), fn)
-					return true
-				})
-			}
-		case fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind:
-		case fd.Message().FullName() == logoMetaName:
-		case fd.IsList():
-			l := v.List()
-			for i := 0; i < l.Len(); i++ {
-				walkLogos(l.Get(i).Message(), fn)
-			}
-		default:
-			walkLogos(v.Message(), fn)
-		}
-		return true
-	})
+	u := m.Get(urlFD).String()
+	if u == "" || m.Has(metaFD) {
+		return false, nil
+	}
+	lm, ok := logometa.Lookup(u)
+	if !ok {
+		return false, nil
+	}
+	if !write {
+		return true, nil
+	}
+	return true, func() {
+		m.Set(metaFD, protoreflect.ValueOfMessage(toProto(lm).ProtoReflect()))
+	}
 }

@@ -96,17 +96,23 @@ func liveBufferTail(l *raList) {
 		if managers.Segments.Has(s.url) {
 			continue
 		}
-		if _, busy := segFlights.Load(s.url); busy {
-			continue
-		}
 		select {
 		case liveGlobal <- struct{}{}:
 		default:
 			return
 		}
+		// The flight is taken here, before the player gets the playlist: a player
+		// asking first would lead the fetch itself, and what a lone player fetches
+		// is streamed to it without being kept for the others.
+		f, leader := joinSegFlight(s.url)
+		if !leader {
+			f.waiters.Add(-1)
+			<-liveGlobal
+			continue
+		}
 		core.SafeGo("proxy/live-buffer", func() {
 			defer func() { <-liveGlobal }()
-			readAheadFetch(l, s)
+			readAheadLead(l, s, f)
 		})
 	}
 }

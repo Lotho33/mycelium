@@ -3,9 +3,11 @@ package pileus
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"mycelium/internal/managers"
 
@@ -145,7 +147,9 @@ func TestRemoteHandlersRejectUnauthenticated(t *testing.T) {
 
 func TestRemotePollDeliversQueuedCommands(t *testing.T) {
 	h := NewMediaHandler()
-	phone, tv, watcher := "rt-poll-phone", "rt-poll-tv", "rt-poll-watcher"
+	// The hub keeps a TV's command counter even once it is forgotten, so the TV
+	// needs a name of its own per run or a second one (-count) starts past 1.
+	phone, tv, watcher := "rt-poll-phone", fmt.Sprintf("rt-poll-tv-%d", time.Now().UnixNano()), "rt-poll-watcher"
 	forgetDevices(t, phone, tv, watcher)
 	pollOnce(t, h, tv, "androidtv", false) // the TV is online, as a polling TV always is
 

@@ -151,10 +151,14 @@ type StreamSession struct {
 	// ProfileID/DeviceID identify the playback lease; empty ProfileID = none.
 	ProfileID string
 	DeviceID  string
-	PluginID  string
-	SourceID  string
-	IsLive    bool
-	TotalSec  float64 // 0 when unknown
+	// Remote/Caps are the device's (pileus.Viewer): a link renewed mid-stream
+	// must suit it like the first one.
+	Remote   bool
+	Caps     string
+	PluginID string
+	SourceID string
+	IsLive   bool
+	TotalSec float64 // 0 when unknown
 	// StartSec is where playback opened (the resume point): the position
 	// estimate counts segments from there.
 	StartSec float64

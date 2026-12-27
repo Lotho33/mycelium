@@ -58,6 +58,13 @@ type ResolvedStream struct {
 	// plugin is direct_stream: e.g. a transcode that needs subtitles injected,
 	// next to an original file that must stay direct.
 	Proxy bool
+	// PerProfile: the plugin read something of the calling profile (a login, its
+	// id) to get this link, so no other profile may be handed it. Set by the
+	// resolve, never by the plugin.
+	PerProfile bool
+	// PerDevice: the plugin asked where the device is or what it can play
+	// (client_remote, client_caps), so the link only suits devices alike.
+	PerDevice bool
 }
 
 // skipProxy reports whether rs goes to the player as-is (see

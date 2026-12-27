@@ -32,6 +32,13 @@ func TestRelayRoundTripper_ForwardsAsFetchAndDropsUA(t *testing.T) {
 	var gotPath, gotCT string
 	var gotBody map[string]any
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// ConnectBrowserClient fires a background /health probe at this same
+		// server: record only the fetch, so the probe can't race (or overwrite)
+		// what this test asserts on.
+		if r.URL.Path != "/v1/fetch" {
+			w.WriteHeader(200)
+			return
+		}
 		gotPath = r.URL.Path
 		gotCT = r.Header.Get("Content-Type")
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)

@@ -32,6 +32,16 @@ func proxyURLJoin(base, ref string) string {
 	if err != nil {
 		return ref
 	}
+	return proxyURLJoinWith(baseURL, ref)
+}
+
+// proxyURLJoinWith resolves ref against a base already parsed: the playlist
+// rewrite joins every line of one playlist onto the same base, so it parses it
+// once instead of per line.
+func proxyURLJoinWith(baseURL *url.URL, ref string) string {
+	if baseURL == nil {
+		return ref
+	}
 	refURL, err := url.Parse(ref)
 	if err != nil {
 		return ref

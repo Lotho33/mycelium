@@ -10,10 +10,13 @@ import (
 	"mycelium/internal/engine"
 )
 
-// Coalescing of stream resolves. One plugin resolve per (plugin, stream) is
-// in flight at a time: a Play that arrives while a warm (WarmStream) or
-// another device's Play is resolving the same stream joins it instead of
-// starting a second extraction.
+// Coalescing of stream resolves. One plugin resolve per (plugin, stream,
+// profile) is in flight at a time: a Play that arrives while a warm
+// (WarmStream) or another device's Play is resolving the same stream of the
+// same profile joins it instead of starting a second extraction. Profiles are
+// kept apart: the resolve runs with the profile that started it, and only its
+// outcome tells whether the link depends on that profile. A live link that does
+// not is then shared by every profile (live_share.go).
 //
 // The resolve runs detached from whoever started it, and each caller waits
 // on its own ctx: a cancelled caller only stops waiting. A resolve started
@@ -49,34 +52,59 @@ type resolveFlight struct {
 	subs    map[uint64]engine.ProgressFunc
 	nextSub uint64
 	last    *progressEvent // replayed to late joiners
+	// Serialises the subscriber callbacks, and is never held with f.mu or the
+	// group's mu: a callback ends in a stream.Send that a client which stopped
+	// reading blocks forever, and a joiner subscribes while holding the group's
+	// mu. Held across one of those sends, it would stall every resolve of the
+	// process instead of only this flight.
+	fanout sync.Mutex
 }
 
-// subscribe adds fn to the progress fan-out, replaying the last event first.
-// Call with f.mu held.
-func (f *resolveFlight) subscribeLocked(fn engine.ProgressFunc) (unsub func()) {
+// subscribe adds fn to the progress fan-out and returns its unsub plus the
+// event fn missed, to be replayed by replayMissed. Call with f.mu held.
+func (f *resolveFlight) subscribeLocked(fn engine.ProgressFunc) (unsub func(), missed *progressEvent) {
 	if fn == nil {
-		return func() {}
+		return func() {}, nil
 	}
 	id := f.nextSub
 	f.nextSub++
 	f.subs[id] = fn
-	if f.last != nil {
-		fn(f.last.status, f.last.message)
-	}
 	return func() {
 		f.mu.Lock()
 		delete(f.subs, id)
 		f.mu.Unlock()
+	}, f.last
+}
+
+// replayMissed delivers a late joiner's missed event, with no lock held but
+// f.fanout (so it stays in order with the fan-out). Skipped once a newer event
+// exists: fn subscribed before that one was published, so it gets it anyway.
+func (f *resolveFlight) replayMissed(fn engine.ProgressFunc, missed *progressEvent) {
+	f.fanout.Lock()
+	defer f.fanout.Unlock()
+	f.mu.Lock()
+	stale := f.last != missed
+	f.mu.Unlock()
+	if !stale {
+		fn(missed.status, missed.message)
 	}
 }
 
-// publish forwards a progress event to every subscriber. Under f.mu, so a
-// joiner never sees the replay and a newer event out of order.
+// publish forwards a progress event to every subscriber, in order: the
+// callbacks run under f.fanout, so a joiner never sees the replay and a newer
+// event out of order. They run outside f.mu, which a joiner waits on while
+// holding the group's mu.
 func (f *resolveFlight) publish(status, message string) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.last = &progressEvent{status, message}
+	fns := make([]engine.ProgressFunc, 0, len(f.subs))
 	for _, fn := range f.subs {
+		fns = append(fns, fn)
+	}
+	f.mu.Unlock()
+	f.fanout.Lock()
+	defer f.fanout.Unlock()
+	for _, fn := range fns {
 		fn(status, message)
 	}
 }
@@ -88,7 +116,12 @@ type resolveFlightGroup struct {
 
 var resolveFlights = &resolveFlightGroup{m: map[string]*resolveFlight{}}
 
-func resolveFlightKey(pluginID, streamID string) string { return pluginID + "\x00" + streamID }
+// The profile is in the key: the resolve runs with the caller's profile (its
+// Lua SDK reads that profile's secrets and writes its per-profile state), so
+// two profiles resolving the same stream get different links.
+func resolveFlightKey(pluginID, streamID, profileID string) string {
+	return pluginID + "\x00" + streamID + "\x00" + profileID
+}
 
 // inFlight reports whether a resolve for key is running.
 func (g *resolveFlightGroup) inFlight(key string) bool {
@@ -131,10 +164,15 @@ func (g *resolveFlightGroup) do(ctx context.Context, key string, warm bool, onPr
 	f.waiting++
 	// Subscribed before the leader's goroutine starts, so it misses no event.
 	f.mu.Lock()
-	unsub := f.subscribeLocked(onProgress)
+	unsub, missed := f.subscribeLocked(onProgress)
 	f.mu.Unlock()
 	g.mu.Unlock()
 	defer unsub()
+	// The replay is a subscriber callback (a stream.Send): it goes out with
+	// neither f.mu nor the group's mu held.
+	if missed != nil {
+		f.replayMissed(onProgress, missed)
+	}
 
 	if !joined {
 		go g.run(key, f, run)
@@ -190,7 +228,7 @@ func (g *resolveFlightGroup) run(key string, f *resolveFlight, run resolveRun) {
 // the caller found a resolve already running, joinedWarm that it was a
 // warm's.
 func resolveShared(ctx context.Context, pluginID, streamID string, warm bool, onProgress engine.ProgressFunc, run resolveRun) (rs *ResolvedStream, joined, joinedWarm bool, err error) {
-	key := resolveFlightKey(pluginID, streamID)
+	key := resolveFlightKeyCtx(ctx, pluginID, streamID)
 	rs, joined, leaderWarm, err := resolveFlights.do(ctx, key, warm, onProgress, run)
 	joinedWarm = joined && leaderWarm
 	if !warm && joinedWarm && ctx.Err() == nil {

@@ -242,8 +242,48 @@ func splitList(s string) []string {
 	return strings.Split(s, ",")
 }
 
-func (m *Manager) info(it *item, b *blob) *Info {
-	n, _ := itemCount(b.ID) // display only: a failed count reads as "not shared"
+// blobStateOf reads the blobs of a whole list and how many items each one has,
+// in two queries: infos() used to re-read dl_blobs and re-count dl_items per
+// item, and a season's items point at a handful of blobs while the downloads
+// page polls List every few seconds.
+func blobStateOf(items []*item) (map[string]*blob, map[string]int) {
+	var blobs = map[string]*blob{}
+	counts := map[string]int{}
+	seen := map[string]bool{}
+	var ids []string
+	for _, it := range items {
+		if !seen[it.BlobID] {
+			seen[it.BlobID] = true
+			ids = append(ids, it.BlobID)
+		}
+	}
+	if len(ids) == 0 {
+		return blobs, counts
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	in := `IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)`
+	for _, b := range blobsWhere(`blob_id `+in, args...) {
+		blobs[b.ID] = b
+	}
+	rows, err := managers.DB.Query(`SELECT blob_id, COUNT(*) FROM dl_items WHERE blob_id `+in+` GROUP BY blob_id`, args...)
+	if err != nil {
+		return blobs, counts
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err == nil {
+			counts[id] = n
+		}
+	}
+	return blobs, counts
+}
+
+func (m *Manager) info(it *item, b *blob, shared int) *Info {
 	in := &Info{
 		ID: it.ID, PluginID: b.PluginID, StreamID: b.StreamID, MediaID: it.MediaID, ParentID: it.ParentID,
 		Title: it.Title, SeriesTitle: it.SeriesTitle, Poster: it.Poster, Season: it.Season, Episode: it.Episode,
@@ -253,7 +293,7 @@ func (m *Manager) info(it *item, b *blob) *Info {
 		SubLangs: splitList(b.SubLangs), CreatedAt: it.CreatedAt, ScheduledFor: b.ScheduledFor,
 		CompletedAt: b.CompletedAt, DurationSec: b.DurationSec,
 		UpgradePending: b.Status == StatusCompleted && b.Upgrade && b.UpgradeNext > 0,
-		Shared:         n > 1,
+		Shared:         shared > 1,
 		Fetched:        it.FetchedAt > 0,
 		Owner:          it.Owner,
 	}
@@ -270,7 +310,10 @@ func (m *Manager) info(it *item, b *blob) *Info {
 			in.ExpiresAt = b.CompletedAt + int64(days)*86400
 		}
 		if fi, err := os.Stat(m.finalPath(b.ID)); err == nil {
-			in.FilePath = signedFilePath(it.ID, fileVersion(fi), m.now().Add(fileURLTTL))
+			// Expiry aligned to the TTL's own day: the dashboard's watcher hashes
+			// this body every tick, so an exp that moved with every render pushed
+			// the "downloads" topic forever. The link still lasts fileURLTTL or more.
+			in.FilePath = signedFilePath(it.ID, fileVersion(fi), m.now().Truncate(fileURLTTL).Add(2*fileURLTTL))
 		}
 	}
 	return in
@@ -286,14 +329,16 @@ func (m *Manager) Get(owner, id string) (*Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.info(it, b), nil
+	n, _ := itemCount(b.ID) // display only: a failed count reads as "not shared"
+	return m.info(it, b, n), nil
 }
 
 func (m *Manager) infos(items []*item) []*Info {
+	blobs, counts := blobStateOf(items)
 	var out []*Info
 	for _, it := range items {
-		if b, err := loadBlob(it.BlobID); err == nil {
-			out = append(out, m.info(it, b))
+		if b, ok := blobs[it.BlobID]; ok {
+			out = append(out, m.info(it, b, counts[it.BlobID]))
 		}
 	}
 	return out

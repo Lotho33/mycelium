@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // ─── file editor ──────────────────────────────────────────────────────────────
@@ -131,6 +132,16 @@ func getLuaPluginFile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// editorFileLocks serialises saves per destination path: the temp name is
+// derived from the destination alone, so two concurrent PUTs on the same file
+// would write the same ".tmp" inode and one of them would rename an ENOENT.
+var editorFileLocks sync.Map // absolute destination → *sync.Mutex
+
+func editorFileLock(abs string) *sync.Mutex {
+	m, _ := editorFileLocks.LoadOrStore(abs, &sync.Mutex{})
+	return m.(*sync.Mutex)
+}
+
 // putLuaPluginFile writes content to a file within a plugin directory.
 // Body: {"content": "..."}
 // The hot-reload watcher picks up the mtime change within 2 seconds.
@@ -163,6 +174,9 @@ func putLuaPluginFile(w http.ResponseWriter, r *http.Request) {
 
 	// tmp + rename: the hot reload never reads a half-written file.
 	tmp := abs + ".tmp"
+	mu := editorFileLock(abs)
+	mu.Lock()
+	defer mu.Unlock()
 	if err := os.WriteFile(tmp, []byte(body.Content), 0o644); err != nil {
 		http.Error(w, "errore scrittura file", http.StatusInternalServerError)
 		return

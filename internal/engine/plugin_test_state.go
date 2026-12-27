@@ -37,3 +37,13 @@ func NewPluginTestState(dir string, client *http.Client) (*lua.LState, string, e
 	}
 	return L, mf.ID, nil
 }
+
+// ResetPluginState forgets the plugin's SDK state that lives in process-wide
+// stores shared by every state of a plugin (published indexes, rate limiter
+// buckets): the next state starts from nothing. In production that sharing is
+// the point, so only the plugin test tool calls this — between two test files,
+// which must not see each other's state. Same pair of stores UnloadPlugin drops.
+func ResetPluginState(pluginID string) {
+	pluginIndexes.dropPlugin(pluginID)
+	pluginLimiters.dropPlugin(pluginID)
+}

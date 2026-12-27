@@ -55,11 +55,12 @@ func waitFlightsEmpty(t *testing.T) {
 	}
 }
 
-// waitCallers waits until n callers are on the flight of (p, streamID).
+// waitCallers waits until n callers are on the flight of (p, streamID) with
+// no profile, as every caller in this file plays with context.Background().
 func waitCallers(t *testing.T, streamID string, n int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
-	for resolveFlights.callers(resolveFlightKey("p", streamID)) < n {
+	for resolveFlights.callers(resolveFlightKey("p", streamID, "")) < n {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: callers never reached %d", streamID, n)
 		}
@@ -180,7 +181,7 @@ func TestResolveShared_WarmLeaderCancelKeepsWorking(t *testing.T) {
 	if err := <-leaderDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("leader err = %v, want Canceled", err)
 	}
-	if !resolveFlights.inFlight(resolveFlightKey("p", "s3")) {
+	if !resolveFlights.inFlight(resolveFlightKey("p", "s3", "")) {
 		t.Fatal("flight dropped when its leader went away")
 	}
 	joinDone := make(chan error, 1)
@@ -290,7 +291,7 @@ func TestResolveShared_AbandonedPlayIsCancelled(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want Canceled", err)
 	}
-	if resolveFlights.inFlight(resolveFlightKey("p", "s7")) {
+	if resolveFlights.inFlight(resolveFlightKey("p", "s7", "")) {
 		t.Fatal("abandoned flight still joinable")
 	}
 	waitFlightsEmpty(t)

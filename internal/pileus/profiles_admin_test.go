@@ -48,7 +48,7 @@ func setupProfileTestDB(t *testing.T) {
 		t.Fatalf("open test db: %v", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(testProfileSchema + managers.MyListSchema); err != nil {
+	if _, err := db.Exec(testProfileSchema + managers.MyListSchema + managers.PlaylistsSchema + newEpWatchHistory); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	prev := managers.DB
@@ -141,8 +141,16 @@ func TestDeleteProfileAdmin_RemovesOnlyThatProfile(t *testing.T) {
 		t.Fatalf("CreateProfileAdmin: %v", err)
 	}
 
+	for _, p := range []string{keep.ProfileID, gone.ProfileID} {
+		if _, err := createPlaylist(p, "yt", "Mia", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := DeleteProfileAdmin(gone.ProfileID); err != nil {
 		t.Fatalf("DeleteProfileAdmin: %v", err)
+	}
+	if l, _ := ListPlaylistsAdmin(); len(l) != 1 || l[0].ProfileID != keep.ProfileID {
+		t.Fatalf("playlists left: %+v", l)
 	}
 
 	list, err := ListProfilesAdmin()

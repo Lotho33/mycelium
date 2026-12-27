@@ -61,16 +61,24 @@ type guardDNSEntry struct {
 	expires time.Time
 }
 
-// guardLookup resolves host through the public resolvers, falling back to
-// the OS resolver, with a short cache. Failures are not cached.
-func guardLookup(ctx context.Context, host string) ([]net.IPAddr, error) {
-	if v, ok := guardDNSCache.Load(host); ok {
-		e := v.(guardDNSEntry)
-		if time.Now().Before(e.expires) {
-			return e.ips, nil
-		}
-		guardDNSCache.Delete(host)
-	}
+// guardDNSFlight is one lookup in flight, shared by every concurrent caller
+// for the same host. The cache is filled only once the first lookup returns,
+// so without this the parallel connections a transport opens to one CDN host
+// each run the whole resolver round.
+type guardDNSFlight struct {
+	done chan struct{}
+	ips  []net.IPAddr
+	err  error
+}
+
+var (
+	guardDNSFlightsMu sync.Mutex
+	guardDNSFlights   = map[string]*guardDNSFlight{}
+)
+
+// guardResolve is one resolution round: the public resolvers, then the OS
+// resolver as a fallback. Nothing is cached here.
+func guardResolve(ctx context.Context, host string) ([]net.IPAddr, error) {
 	ips, err := lookupIPAddr(ctx, host)
 	if err != nil || len(ips) == 0 {
 		if ctx.Err() != nil {
@@ -80,6 +88,46 @@ func guardLookup(ctx context.Context, host string) ([]net.IPAddr, error) {
 			ips, err = local, nil
 		}
 	}
+	return ips, err
+}
+
+// guardLookup resolves host through the public resolvers, falling back to
+// the OS resolver, with a short cache. Failures are not cached. Concurrent
+// lookups of the same host share a single query.
+func guardLookup(ctx context.Context, host string) ([]net.IPAddr, error) {
+	if v, ok := guardDNSCache.Load(host); ok {
+		e := v.(guardDNSEntry)
+		if time.Now().Before(e.expires) {
+			return e.ips, nil
+		}
+		guardDNSCache.Delete(host)
+	}
+	guardDNSFlightsMu.Lock()
+	if f, ok := guardDNSFlights[host]; ok {
+		guardDNSFlightsMu.Unlock()
+		select {
+		case <-f.done:
+			if f.err == nil {
+				return f.ips, nil
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// The shared query failed, usually because the caller that started it
+		// went away or allowed itself less time than we do: resolve for
+		// ourselves rather than fail every connection with its error.
+		return guardResolve(ctx, host)
+	}
+	f := &guardDNSFlight{done: make(chan struct{})}
+	guardDNSFlights[host] = f
+	guardDNSFlightsMu.Unlock()
+
+	ips, err := guardResolve(ctx, host)
+	f.ips, f.err = ips, err
+	guardDNSFlightsMu.Lock()
+	delete(guardDNSFlights, host)
+	guardDNSFlightsMu.Unlock()
+	close(f.done)
 	if err != nil {
 		return nil, err
 	}

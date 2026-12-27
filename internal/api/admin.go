@@ -61,6 +61,7 @@ func AdminRoutes(mux *http.ServeMux) {
 
 	// Pileus profile management ("Utenti") — list / create / rename / delete
 	RegisterPileusProfileRoutes(mux)
+	RegisterPlaylistRoutes(mux)
 
 	// Pileus web-app updater — pull the latest Flutter web build from a
 	// configurable repo into data/pileus-web/ (served at /app)

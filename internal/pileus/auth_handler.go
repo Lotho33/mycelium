@@ -678,6 +678,10 @@ func DeleteDevice(deviceID string) error {
 		managers.RemoteHub.Forget(deviceID)
 		forgetDeviceAccess(deviceID)
 		downloads.M.DeleteOwner(deviceID) // its profile-less downloads
+		// Same for the history a profile-less client saved under device_id.
+		if _, err := managers.DB.Exec(`DELETE FROM watch_history WHERE client_id=?`, deviceID); err != nil {
+			return err
+		}
 	}
 	return err
 }
@@ -776,7 +780,16 @@ func deleteProfile(profileID string) error {
 		_ = os.Remove(avatar)
 	}
 	downloads.M.DeleteOwner(profileID)
+	// The progress rows are keyed on the same id (client_id = profile_id), and
+	// FollowedSeries reads them with no owner filter: left behind, a deleted
+	// profile keeps its series being checked forever.
+	if _, err := managers.DB.Exec(`DELETE FROM watch_history WHERE client_id=?`, profileID); err != nil {
+		return err
+	}
 	if err := managers.DB.DeleteMyListForOwner(profileID); err != nil {
+		return err
+	}
+	if err := deletePlaylistsForOwner(profileID); err != nil {
 		return err
 	}
 	return managers.DB.DeletePluginSecretsForProfile(profileID)

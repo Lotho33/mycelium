@@ -133,9 +133,12 @@ func UpsertEgressProfile(p EgressProfile) error {
 	return saveEgressLocked(append(list, p))
 }
 
-// egressToggleMu serializes SetEgressEnabled: the wireproxy start runs
-// outside egressMu, so two toggles of one profile could otherwise interleave
-// and leave the saved flag and the process disagreeing.
+// egressToggleMu serializes the operations that touch both the registry and a
+// wireproxy process (SetEgressEnabled, UpsertWireproxyEgress,
+// DeleteEgressProfile): the process start and stop run outside egressMu, so two
+// of them could otherwise interleave. Two toggles would leave the saved flag and
+// the process disagreeing, two uploads would be assigned the same port, and an
+// upload would bring back an exit deleted meanwhile. Taken before egressMu.
 var egressToggleMu sync.Mutex
 
 // SetEgressEnabled flips a profile's enabled flag. For a wireproxy-backed
@@ -210,6 +213,8 @@ func DeleteEgressProfile(name string) error {
 	if name == EgressDirect {
 		return fmt.Errorf("non si può eliminare l'uscita diretta")
 	}
+	egressToggleMu.Lock()
+	defer egressToggleMu.Unlock()
 	egressMu.Lock()
 	list := loadEgressLocked()
 	wasWireproxy := false
@@ -241,6 +246,9 @@ func UpsertWireproxyEgress(name, rawConf string) error {
 	if name == "" || name == EgressDirect {
 		return fmt.Errorf("nome egress non valido (usa lettere, cifre, - o _)")
 	}
+	// Held until the profile is saved: the port is free only on paper before.
+	egressToggleMu.Lock()
+	defer egressToggleMu.Unlock()
 	egressMu.Lock()
 	list := loadEgressLocked()
 	port, perr := assignWireproxyPort(list, name)
@@ -260,6 +268,19 @@ func UpsertWireproxyEgress(name, rawConf string) error {
 		ProxyURL: fmt.Sprintf("socks5://127.0.0.1:%d", port),
 		Enabled:  true,
 	}
+	egressMu.Unlock()
+	// Bring the tunnel up before persisting the flag, like SetEgressEnabled does:
+	// an exit saved as enabled while its process is down makes ResolveEgressProxy
+	// hand out a port nobody listens on, and wireproxy has no auto-restart, so
+	// nothing would ever retry it. The apply runs unlocked: egressMu guards the
+	// resolve hot path and a stop can wait seconds for the old process to exit.
+	applyErr := ApplyWireproxyEgress(p)
+	if applyErr != nil {
+		p.Enabled = false
+	}
+
+	egressMu.Lock()
+	list = loadEgressLocked()
 	replaced := false
 	for i := range list {
 		if list[i].Name == name {
@@ -274,11 +295,16 @@ func UpsertWireproxyEgress(name, rawConf string) error {
 	serr := saveEgressLocked(list)
 	egressMu.Unlock()
 	if serr != nil {
+		if applyErr == nil {
+			// The registry stays as it was: don't leave a tunnel up behind it.
+			_ = ApplyWireproxyEgress(EgressProfile{Name: name, Kind: "wireproxy"})
+		}
 		return fmt.Errorf("salvataggio fallito: %w", serr)
 	}
-
-	if err := ApplyWireproxyEgress(p); err != nil {
-		return fmt.Errorf("config salvata ma il processo wireproxy non è partito: %w", err)
+	if applyErr != nil {
+		// Saved disabled on purpose: an unknown exit resolves to direct, so a
+		// VPN-required plugin has to fail closed on this one instead.
+		return fmt.Errorf("config salvata ma il processo wireproxy non è partito: %w", applyErr)
 	}
 	return nil
 }

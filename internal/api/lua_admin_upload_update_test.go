@@ -358,7 +358,7 @@ func TestUploadLuaPlugin_SameVersion(t *testing.T) {
 	if err := os.WriteFile(path, v1b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, ierr := installPluginZip(path, true)
+	res, ierr := installPluginZip(path, true, "")
 	if ierr != nil || res.Unchanged || !res.Update {
 		t.Fatalf("forced: %+v %v", res, ierr)
 	}

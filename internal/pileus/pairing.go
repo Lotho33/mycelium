@@ -51,6 +51,14 @@ func GeneratePairingCode() (code string, expiresAt time.Time) {
 	return code, expiresAt
 }
 
+// ResetPairing drops the pending code (factory reset): with every device and
+// profile gone, a code minted before the wipe must not stay usable.
+func ResetPairing() {
+	pairingMu.Lock()
+	currentPairing = nil
+	pairingMu.Unlock()
+}
+
 // PairingStatus reports the pending code's state for the dashboard (active,
 // expiry, consumed) without revealing the code. active=false once expired.
 func PairingStatus() (active bool, expiresAt time.Time, used bool, deviceID string) {

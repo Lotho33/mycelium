@@ -178,6 +178,11 @@ func readAheadFetch(l *raList, s raSeg) {
 		f.waiters.Add(-1)
 		return
 	}
+	readAheadLead(l, s, f)
+}
+
+// readAheadLead is readAheadFetch for a caller that already leads s's flight.
+func readAheadLead(l *raList, s raSeg, f *segFlight) {
 	defer f.finish(s.url)
 	if managers.Segments.Has(s.url) {
 		return

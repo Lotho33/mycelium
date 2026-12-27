@@ -49,6 +49,8 @@ func zipStripSinglePrefix(files []*zip.File) string {
 // shared by the plugin uploader and the web-app updater:
 //   - path traversal: an entry resolving outside destDir is skipped and
 //     logged;
+//   - the same file named twice is an error: which copy would land on disk
+//     would depend on the entry order, so the archive is ambiguous;
 //   - a single top-level folder shared by every entry is stripped;
 //   - an entry over maxPerFile (whatever its header claims), or one that
 //     can't be written or read whole (a bad checksum included), is an error:
@@ -60,6 +62,7 @@ func zipStripSinglePrefix(files []*zip.File) string {
 func extractZipSafe(zr *zip.Reader, destDir string, maxPerFile, maxTotal int64, logPrefix string) (aborted bool, totalExtracted int64, err error) {
 	extractAbs := filepath.Clean(destDir) + string(os.PathSeparator)
 	stripPrefix := zipStripSinglePrefix(zr.File)
+	written := make(map[string]bool, len(zr.File)) // destination paths already written
 
 	for _, f := range zr.File {
 		rel := filepath.ToSlash(f.Name)
@@ -81,6 +84,10 @@ func extractZipSafe(zr *zip.Reader, destDir string, maxPerFile, maxTotal int64, 
 			log.Printf("%s entry non regolare ignorata: %s", logPrefix, f.Name)
 			continue
 		}
+		if written[rel] {
+			return false, totalExtracted, fmt.Errorf("%s: nome duplicato nell'archivio: %s", logPrefix, f.Name)
+		}
+		written[rel] = true
 		if totalExtracted+int64(f.UncompressedSize64) > maxTotal {
 			log.Printf("%s archivio oltre il limite totale (%d MiB), estrazione interrotta", logPrefix, maxTotal>>20)
 			return true, totalExtracted, nil
