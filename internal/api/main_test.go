@@ -15,6 +15,10 @@ import (
 // themselves (withSetupNotDone).
 func TestMain(m *testing.M) {
 	core.DisableAutoFetchForTest()
+	// Nor the web app's automatic update: it starts two minutes after the first
+	// router, so on a slow machine it installed the real release from GitHub in
+	// the middle of the update tests, holding their lock.
+	pileusWebAutoOnce.Do(func() {})
 	if !managers.Settings.IsSetupDone() {
 		if err := managers.Settings.SaveInternal(map[string]any{"master_admin_hash": "test-admin-hash"}); err != nil {
 			panic(err)

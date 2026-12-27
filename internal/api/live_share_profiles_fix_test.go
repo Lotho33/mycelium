@@ -84,12 +84,13 @@ func loadLivePlugin(t *testing.T, id, manifestExtra, pre, base string) {
 	manifest := "id: " + id + "\nname: T\ndirect_egress: true\npool_size: 3\n" + manifestExtra +
 		"entrypoints:\n  resolve: resolve_stream\n"
 	// A token never given before: the state it runs on and how many it gave.
-	src := `local state, given = string.gsub(tostring({}), "%W", ""), 0
+	// The table stays referenced, or its address could come back in another state.
+	src := `local anchor, given = {}, 0
 	function resolve_stream(args)
 		` + pre + `
 		mycelium.sleep(150)
 		given = given + 1
-		local token = state .. "n" .. given
+		local token = string.gsub(tostring(anchor), "%W", "") .. "n" .. given
 		return { url = "` + base + `/v/live.m3u8?t=" .. token, is_live = args.stream_id ~= "film" }
 	end`
 	for name, body := range map[string]string{"manifest.yaml": manifest, "init.lua": src} {

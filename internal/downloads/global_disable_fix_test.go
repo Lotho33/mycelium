@@ -20,7 +20,8 @@ func TestFix_GlobalDisableStopsJobsAndRefusesRequests(t *testing.T) {
 	queued := e.create(t, "prof")
 	later := e.create(t, "p2", func(r *CreateRequest) {
 		r.ItemMeta.StreamID = "s2"
-		r.NotBefore = time.Now().Add(time.Second).Unix()
+		// Unix() tronca al secondo: con un secondo solo l'ora poteva essere già passata.
+		r.NotBefore = time.Now().Add(2 * time.Second).Unix()
 	})
 	if later.Status != StatusScheduled {
 		t.Fatalf("job non programmato: %+v", later)
@@ -51,7 +52,7 @@ func TestFix_GlobalDisableStopsJobsAndRefusesRequests(t *testing.T) {
 	}
 
 	// Il job programmato non parte quando arriva la sua ora.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		e.m.dispatch(context.Background())
 		e.waitIdle(t)

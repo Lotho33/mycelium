@@ -14,30 +14,18 @@ import (
 const malformedHSLSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">` +
 	`<rect width="100" height="100" fill="hsl(0,,)"/></svg>`
 
-// zeroFrameAnimatedWebP is a 30-byte RIFF/WEBP whose VP8X declares an
-// animation (flag 0x02) with no ANMF chunk at all. webp.DecodeConfig accepts
-// it, then webp.Decode returns an empty frame list and indexes Image[0]:
-// "index out of range [0] with length 0".
-func zeroFrameAnimatedWebP() []byte {
-	out := []byte("RIFF")
-	out = append(out, 22, 0, 0, 0) // RIFF size: WEBP + the VP8X chunk
-	out = append(out, "WEBPVP8X"...)
-	out = append(out, 10, 0, 0, 0) // VP8X payload is 10 bytes
-	// flags, reserved, canvas w-1, canvas h-1: a 2×2 animated canvas, 0 frames
-	out = append(out, 0x02, 0, 0, 0, 1, 0, 0, 1, 0, 0)
-	return out
-}
-
 // A decoder that panics on malformed input must leave a negative entry behind:
 // without one every response that carries the logo queues the URL again,
 // downloads it again and panics again, for as long as the plugin serves it.
 func TestFixPanicInMeasureIsRemembered(t *testing.T) {
 	cases := []struct {
 		name string
-		raw  []byte
+		load func() (image.Image, error)
 	}{
-		{"malformed_hsl_svg", []byte(malformedHSLSVG)},
-		{"zero_frame_animated_webp", zeroFrameAnimatedWebP()},
+		{"malformed_hsl_svg", func() (image.Image, error) { return decode([]byte(malformedHSLSVG)) }},
+		// Whichever decoder it is: what the webp one does with a broken file
+		// depends on the libwebp of the machine.
+		{"any_decoder", func() (image.Image, error) { panic("index out of range") }},
 	}
 
 	for _, c := range cases {
@@ -55,7 +43,7 @@ func TestFixPanicInMeasureIsRemembered(t *testing.T) {
 			// hostile plugin logo raises on the measuring path.
 			fetch = func(_ context.Context, _ string) (image.Image, error) {
 				downloads.Add(1)
-				return decode(c.raw)
+				return c.load()
 			}
 			t.Cleanup(func() { fetch = origFetch })
 
