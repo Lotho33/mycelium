@@ -71,6 +71,18 @@ func checkFollowedSeries(ctx context.Context) {
 		log.Printf("[new-episodes] serie seguite: %v", err)
 		return
 	}
+	// A series whose plugin isn't running can't be asked, and it stays due for
+	// the next tick: leaving it in the list would let newEpisodePerTick of them
+	// take the whole tick, since it is ordered by recent activity and not by
+	// when the series was last checked, and the healthy ones behind it would
+	// never be asked.
+	askable := due[:0]
+	for _, k := range due {
+		if engine.LuaPlugins.Has(k[0]) && engine.LuaPlugins.IsOperational(k[0]) {
+			askable = append(askable, k)
+		}
+	}
+	due = askable
 	if len(due) > newEpisodePerTick {
 		due = due[:newEpisodePerTick]
 	}

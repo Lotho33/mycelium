@@ -48,13 +48,12 @@ func TestFixMeasurementPanicDoesNotKillWorkers(t *testing.T) {
 		b      = "https://example.com/b.svg"
 		benign = "https://example.com/ok.png"
 	)
-	fetch = func(_ context.Context, u string) (image.Image, error) {
+	setHook(t, &fetch, func(_ context.Context, u string) (image.Image, error) {
 		if u == a || u == b {
 			panic("image: NewRGBA Rectangle has huge or negative dimensions")
 		}
 		return logo(black, black, 1), nil
-	}
-	defer func() { fetch = fetchImage }()
+	})
 
 	Lookup(a)
 	Lookup(b)

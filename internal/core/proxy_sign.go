@@ -38,31 +38,36 @@ func SetProxySignKey(master []byte) {
 // ProxySignEnabled reports whether a signing key has been installed.
 func ProxySignEnabled() bool { return len(proxySignKey) > 0 }
 
+// proxySigField encodes one signed field as "<byte length>:<value>\n". The
+// length prefix is what makes the canonical string unambiguous: a param value
+// read url-decoded can carry a '\n' of its own (a hand-built %0A), and joining
+// bare values with '\n' would let such a value move the field boundaries — one
+// signed URL then verifies under a different uid/vpn/egr than the one it was
+// minted for.
+func proxySigField(v string) string {
+	return strconv.Itoa(len(v)) + ":" + v + "\n"
+}
+
 // proxySigInput is the canonical signed string of a /proxy/* URL: the
 // endpoint (last path element) and the security-relevant query params in a
-// fixed order, one per line (no concatenation ambiguity), read url-decoded
-// as the handler reads them. The endpoint is covered so a URL signed for one
-// handler (a subtitle file, a segment) can't be replayed on another (the
-// playlist rewriter, the raw key fetch); uid, the playback session token, so
-// it can't be moved onto another session; exp, so it doesn't live forever.
+// fixed order, one length-prefixed field per line (no concatenation
+// ambiguity), read url-decoded as the handler reads them. The endpoint is
+// covered so a URL signed for one handler (a subtitle file, a segment) can't be
+// replayed on another (the playlist rewriter, the raw key fetch); uid, the
+// playback session token, so it can't be moved onto another session; exp, so it
+// doesn't live forever.
 func proxySigInput(endpoint string, q url.Values) string {
-	s := strings.Join([]string{
-		endpoint,
-		q.Get("exp"),
-		q.Get("data"),
-		q.Get("origin"),
-		q.Get("cookies"),
-		q.Get("xhdr"),
-		q.Get("vpn"),
-		q.Get("egr"),
-		q.Get("sid"),
-		q.Get("uid"),
-	}, "\n")
+	var s strings.Builder
+	s.Grow(160)
+	s.WriteString(proxySigField(endpoint))
+	for _, k := range []string{"exp", "data", "origin", "cookies", "xhdr", "vpn", "egr", "sid", "uid"} {
+		s.WriteString(proxySigField(q.Get(k)))
+	}
 	// xsub (external subtitle tracks, fetched server-side) only when present.
 	if x := q.Get("xsub"); x != "" {
-		s += "\nxsub=" + x
+		s.WriteString(proxySigField("xsub=" + x))
 	}
-	return s
+	return s.String()
 }
 
 func signProxy(endpoint string, q url.Values) string {
@@ -122,13 +127,11 @@ func NewProxySigner(staticQuery string) *ProxySigner {
 	var s strings.Builder
 	s.Grow(96)
 	for _, k := range []string{"origin", "cookies", "xhdr", "vpn", "egr", "sid", "uid"} {
-		s.WriteByte('\n')
-		s.WriteString(q.Get(k))
+		s.WriteString(proxySigField(q.Get(k)))
 	}
 	// xsub (external subtitle tracks) only when present, as in proxySigInput.
 	if x := q.Get("xsub"); x != "" {
-		s.WriteString("\nxsub=")
-		s.WriteString(x)
+		s.WriteString(proxySigField("xsub=" + x))
 	}
 	return &ProxySigner{
 		mac:  hmac.New(sha256.New, proxySignKey),
@@ -142,11 +145,9 @@ func NewProxySigner(staticQuery string) *ProxySigner {
 func (s *ProxySigner) Sign(endpoint, data string) string {
 	var in strings.Builder
 	in.Grow(len(endpoint) + len(data) + len(s.tail) + 32)
-	in.WriteString(endpoint)
-	in.WriteByte('\n')
-	in.WriteString(s.exp)
-	in.WriteByte('\n')
-	in.WriteString(data)
+	in.WriteString(proxySigField(endpoint))
+	in.WriteString(proxySigField(s.exp))
+	in.WriteString(proxySigField(data))
 	in.WriteString(s.tail)
 	s.mac.Reset()
 	s.mac.Write([]byte(in.String()))

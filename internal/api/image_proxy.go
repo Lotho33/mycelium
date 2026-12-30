@@ -102,6 +102,9 @@ func imgConversions() int {
 	return imgMaxConversions
 }
 
+// ConvertingImages reports whether an image is being converted right now.
+func ConvertingImages() bool { return len(imgConvSem) > 0 }
+
 // imgDebug enables the per-request cache hit/store lines.
 var imgDebug = os.Getenv("MYCELIUM_DEBUG") == "1"
 
@@ -199,7 +202,12 @@ func ImageProxy(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(f.out)
 			return
 		}
-		http.Error(w, "image unavailable", http.StatusBadGateway)
+		// The conversion the flight was waiting for failed (it may be a
+		// prewarm, which has no upstream to answer for): fail open like the
+		// leader does below, so the client loads the original itself instead of
+		// getting a 502.
+		log.Printf("[img] passthrough (flight failed): %s", imgShortURL(upstream))
+		http.Redirect(w, r, upstream, http.StatusFound) // fail open
 		return
 	}
 	flight := &imgFlight{done: make(chan struct{})}

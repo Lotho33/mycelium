@@ -130,14 +130,13 @@ func TestLookupQueuesThenAnswers(t *testing.T) {
 	pending = map[string]bool{}
 	mu.Unlock()
 	var calls atomic.Int32
-	fetch = func(_ context.Context, u string) (image.Image, error) {
+	setHook(t, &fetch, func(_ context.Context, u string) (image.Image, error) {
 		calls.Add(1)
 		if u == "https://example.com/broken.png" {
 			return nil, errors.New("upstream 404")
 		}
 		return logo(black, black, 1), nil
-	}
-	defer func() { fetch = fetchImage }()
+	})
 
 	const u = "https://example.com/black.png"
 	if _, ok := Lookup(u); ok {

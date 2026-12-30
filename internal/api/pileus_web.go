@@ -411,12 +411,36 @@ func parseSHA256Sums(body []byte, name string) string {
 	return ""
 }
 
+// webAssetDial is the dialer pileus-web downloads go through: the SSRF guard,
+// which dials exactly the addresses it checked. The URL comes from the release
+// response and the plugin-source download of the same shape is guarded the same
+// way (lua_admin_sources.go), while the shared client's transport
+// (httpDialContext) reaches loopback and the cloud metadata address. A var:
+// tests serve releases from loopback.
+var webAssetDial = core.GuardedDialContext(core.CFDialContext)
+
+// webAssetClient is a client for a pileus-web download: the shared client's
+// settings, its dialer replaced by the guard.
+func webAssetClient(timeout time.Duration) *http.Client {
+	c := &http.Client{Timeout: timeout}
+	t := &http.Transport{}
+	if core.HTTPClient != nil {
+		if shared, ok := core.HTTPClient.Transport.(*http.Transport); ok {
+			t = shared.Clone()
+		}
+	}
+	t.DialContext = webAssetDial
+	c.Transport = t
+	return c
+}
+
 // fetchSmall GETs url and returns at most limit bytes of the body.
 func fetchSmall(url string, limit int64) ([]byte, error) {
-	client := core.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+	timeout := 30 * time.Second
+	if core.HTTPClient != nil {
+		timeout = core.HTTPClient.Timeout
 	}
+	client := webAssetClient(timeout)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -444,11 +468,9 @@ func installPileusWebAsset(asset core.GitHubReleaseAsset, destDir, expectedSHA s
 	}
 
 	// The shared client's 20 s total timeout is for API calls: an archive of
-	// tens of MB on a slow link needs longer.
-	client := &http.Client{Timeout: 10 * time.Minute}
-	if core.HTTPClient != nil {
-		client.Transport = core.HTTPClient.Transport
-	}
+	// tens of MB on a slow link needs longer. Its transport's settings are
+	// kept, its unguarded dialer is not.
+	client := webAssetClient(10 * time.Minute)
 	req, err := http.NewRequest("GET", asset.BrowserDownloadURL, nil)
 	if err != nil {
 		return err

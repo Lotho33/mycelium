@@ -2,8 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"log"
 	"net/http"
+	"os"
 
 	"mycelium/internal/backup"
 	"mycelium/internal/core"
@@ -60,6 +63,37 @@ func setupOpen(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func setupRestoreInspect(w http.ResponseWriter, r *http.Request) {
+	if !setupOpen(w, r) {
+		return
+	}
+	// The upload is received before taking setupMu: with no read timeout, a
+	// client that stops sending would otherwise block POST /setup/save too.
+	tmp, err := os.CreateTemp("", "mycelium-setup-upload-*")
+	if err != nil {
+		http.Error(w, "Could not store the backup", http.StatusInternalServerError)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if _, err := io.Copy(tmp, r.Body); err != nil {
+		status := http.StatusBadRequest
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, "Upload interrupted: "+err.Error(), status)
+		return
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, "Could not read the backup", http.StatusInternalServerError)
+		return
+	}
+	r.Body = tmp
+
+	// Checked again under the mutex: the setup may have been closed meanwhile,
+	// and the staging must not be swapped under an apply reading it.
+	setupMu.Lock()
+	defer setupMu.Unlock()
 	if !setupOpen(w, r) {
 		return
 	}

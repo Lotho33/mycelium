@@ -21,6 +21,7 @@ import (
 	"mycelium/internal/core"
 	"mycelium/internal/downloads"
 	"mycelium/internal/engine"
+	"mycelium/internal/logometa"
 	"mycelium/internal/managers"
 	"mycelium/internal/pileus"
 	"mycelium/internal/remote"
@@ -39,19 +40,16 @@ func applyMemoryLimit() {
 	debug.SetMemoryLimit(defaultMemLimitBytes)
 }
 
-// init makes every DNS lookup of the process go to public resolvers over IPv4
-// (net.DefaultResolver and http.DefaultTransport), bypassing a possibly broken
-// local resolver.
-func init() {
-	// Alternate the server per dial: the Go resolver dials again on each retry,
-	// so a filtered server doesn't break every lookup.
-	dnsServers := [...]string{"1.1.1.1:53", "8.8.8.8:53"}
+// newCFResolver builds the resolver init() installs: every lookup goes to the
+// given servers over IPv4. servers is kept a parameter so a test can point the
+// very same Dial at local listeners instead of the public resolvers.
+func newCFResolver(servers []string) *net.Resolver {
 	var dnsNext atomic.Uint32
-	cfResolver := &net.Resolver{
+	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			d := &net.Dialer{Timeout: 5 * time.Second}
-			server := dnsServers[int(dnsNext.Add(1)-1)%len(dnsServers)]
+			server := servers[int(dnsNext.Add(1)-1)%len(servers)]
 			// Honour network: an answer that doesn't fit in the UDP datagram
 			// (TC=1) is retried by the resolver over TCP, and a Dial that
 			// always returned a UDP socket would hand back that truncated
@@ -64,6 +62,15 @@ func init() {
 			return d.DialContext(ctx, network, server)
 		},
 	}
+}
+
+// init makes every DNS lookup of the process go to public resolvers over IPv4
+// (net.DefaultResolver and http.DefaultTransport), bypassing a possibly broken
+// local resolver.
+func init() {
+	// Alternate the server per dial: the Go resolver dials again on each retry,
+	// so a filtered server doesn't break every lookup.
+	cfResolver := newCFResolver([]string{"1.1.1.1:53", "8.8.8.8:53"})
 	net.DefaultResolver = cfResolver
 
 	cfDialer := &net.Dialer{
@@ -244,6 +251,10 @@ func main() {
 	// Restart the wireproxy subprocesses of the saved WireGuard profiles (they
 	// die with the process). In the background: not needed to serve.
 	core.SafeGo("managers/reapply-wireproxy-boot", managers.ReapplyWireproxyAtBoot)
+	// Before anything can ask for a logo (plugins, then the gRPC server).
+	logometa.Busy = func() bool {
+		return managers.Sessions.ActiveWithin(30*time.Second) || api.ConvertingImages()
+	}
 	if err := engine.LuaPlugins.LoadAll(core.AppPath("plugins")); err != nil {
 		log.Printf("[server] lua plugin scan error: %v", err)
 	}
@@ -281,7 +292,7 @@ func main() {
 		downloads.M = dm
 		dm.Start(context.Background())
 		if !dm.FFmpegAvailable() {
-			log.Printf("[server] ffmpeg non trovato: i download offline restano disattivati")
+			log.Printf("[server] ffmpeg non trovato: i download offline di film ed episodi restano disattivati")
 		}
 	}
 
@@ -361,11 +372,8 @@ func main() {
 	}
 	log.Printf("[server] listening on :%s", port)
 
-	go func() {
-		if err := srv.Serve(lis); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("[server] fatal: %v", err)
-		}
-	}()
+	serveStopped := make(chan struct{})
+	go serveLan(srv, lis, serveStopped)
 
 	// Access from outside home (off by default): joins the tailnet in the
 	// background, after the LAN is served, so a slow control server never
@@ -382,38 +390,30 @@ func main() {
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	select {
+	case <-quit:
+	case <-serveStopped:
+	}
 
 	log.Println("[server] shutting down...")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	srv.SetKeepAlivesEnabled(false)
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("[server] shutdown error: %v", err)
-	}
-	// Before the gRPC server stops: the tailnet listeners serve it too.
-	api.StopRemoteAccess()
-
-	// GracefulStop sends HTTP/2 GOAWAY instead of cutting connections; bounded
-	// so a long-lived RPC can't hang shutdown.
-	stopped := make(chan struct{})
-	go func() {
-		pileusSrv.GracefulStop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		log.Println("[pileus] graceful stop timed out after 5s, forcing")
-		pileusSrv.Stop()
-	}
-
+	stopServing(srv, pileusSrv, api.CloseEventStreams, api.StopRemoteAccess)
 	engine.LuaPlugins.Shutdown()
 	managers.Redis.Close()
 
 	log.Println("[server] shutdown complete.")
+}
+
+// serveLan serves the LAN and reports on stopped when the server stops for a
+// reason other than Shutdown. Any other error — a permanent Accept failure,
+// the listener closed under Serve — means the port is dead for good and the
+// process still has to go through the shutdown below, so it must not exit
+// here: that would skip stopServing, the plugins and Redis.
+func serveLan(srv *http.Server, lis net.Listener, stopped chan<- struct{}) {
+	if err := srv.Serve(lis); err != nil && err != http.ErrServerClosed {
+		log.Printf("[server] serve stopped: %v", err)
+		close(stopped)
+	}
 }
 
 // loadOrCreateJWTSecret returns the 32-byte master secret stored in

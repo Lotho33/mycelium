@@ -1492,7 +1492,7 @@ function renderDownloads() {
         mount('#dl-usage', html`<div class="ov-body">
             <span>${tr('<b>{used}</b> usati di {quota} · ancora {free} disponibili', { used: esc(fmtBytes(d.used_bytes)), quota: esc(fmtBytes(d.quota_bytes)), free: esc(fmtBytes(d.available_bytes)) })}</span>
             <div class="progress ${pct > 90 ? 'warn' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>
-            ${d.ffmpeg === false ? html`<div class="callout err">${icon('alert')}<div><b>${t('ffmpeg non trovato')}</b><span>${t('Senza ffmpeg i download non possono partire.')}</span></div></div>` : ''}
+            ${d.ffmpeg === false ? html`<div class="callout err">${icon('alert')}<div><b>${t('ffmpeg non trovato')}</b><span>${t('Senza ffmpeg si scaricano solo musica e podcast.')}</span></div></div>` : ''}
         </div>`);
     }
     const rows = d.downloads || [];
@@ -1561,7 +1561,7 @@ function dlItem(x, name, sub) {
             ${x.error ? html`<span class="small danger-text">${x.error}</span>` : ''}
         </span>
         ${x.status === 'completed' ? '' : html`<span class="pill ${cls}">${t(label)}${x.status === 'running' ? ` ${prog}%` : ''}</span>`}
-        ${x.status === 'completed' && x.file_url ? html`<a class="btn btn-secondary btn-sm" href="${x.file_url}" download title="${t('Scarica il file MKV su questo computer')}">${icon('download')}${t('Scarica')}</a>` : ''}
+        ${x.status === 'completed' && x.file_url ? html`<a class="btn btn-secondary btn-sm" href="${x.file_url}" download title="${t('Scarica il file su questo computer')}">${icon('download')}${t('Scarica')}</a>` : ''}
         <button class="icon-btn" data-dl-del="${x.download_id}" title="${t('Elimina')}" aria-label="${t('Elimina')}">${icon('trash')}</button>`;
 }
 function fillDownloadSettings() {

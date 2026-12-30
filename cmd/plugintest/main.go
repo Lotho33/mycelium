@@ -23,7 +23,7 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -34,6 +34,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	lua "github.com/yuin/gopher-lua"
 
@@ -85,7 +86,10 @@ func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if hit != nil {
 		resp.StatusCode = hit.status
-		resp.Body = io.NopCloser(bytes.NewReader([]byte(hit.body)))
+		// The canned body is already an immutable string: a reader over it is
+		// safe to share, so a plugin test that walks a large page pays no copy
+		// per request (network.get_many fans out to many URLs at once).
+		resp.Body = io.NopCloser(strings.NewReader(hit.body))
 		for k, v := range hit.headers {
 			resp.Header.Set(k, v)
 		}
@@ -131,8 +135,32 @@ func main() {
 	}
 }
 
+// testFileTimeout bounds one test file: a file that never returns (a busy
+// loop, a pagination cursor that does not advance, a ratelimit.wait on a
+// bucket limited too hard) must not keep the run attached forever. Production
+// entrypoints are bounded by callWithTimeout; the plugin test state has no
+// context (LuaPool.newState ends with L.RemoveContext). A var for tests.
+var testFileTimeout = 5 * time.Minute
+
 func runFile(dir, file string, sets []string) error {
 	net := &fakeNet{}
+	// I -set vanno in Settings prima del caricamento: sul server
+	// Settings.Load() precede LuaPlugins.LoadAll(), quindi init.lua e i
+	// moduli precaricati possono costruire base URL e chiavi dalle
+	// impostazioni a load time e vedere il valore. La chiave porta l'id del
+	// plugin, che si legge dal manifest (NewPluginTestState lo rilegge al
+	// caricamento).
+	mf, err := engine.ReadLuaManifest(dir)
+	if err != nil {
+		return fmt.Errorf("caricamento del plugin: manifest: %w", err)
+	}
+	for _, kv := range sets {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			return fmt.Errorf("-set %q: serve key=value", kv)
+		}
+		managers.Settings.SetInMemory("lua:"+mf.ID+":global:"+k, v)
+	}
 	L, id, err := engine.NewPluginTestState(dir, &http.Client{Transport: net})
 	if err != nil {
 		return fmt.Errorf("caricamento del plugin: %w", err)
@@ -143,13 +171,6 @@ func runFile(dir, file string, sets []string) error {
 	// loro stati. Dopo la run, così init.lua (che ricorre a ogni file) può
 	// rifare al caricamento ciò che serve.
 	defer engine.ResetPluginState(id)
-	for _, kv := range sets {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok {
-			return fmt.Errorf("-set %q: serve key=value", kv)
-		}
-		managers.Settings.SetInMemory("lua:"+id+":global:"+k, v)
-	}
 	installAPI(L, net)
 	src, err := os.ReadFile(file)
 	if err != nil {
@@ -162,7 +183,18 @@ func runFile(dir, file string, sets []string) error {
 		return err
 	}
 	L.Push(fn)
+	// The file runs outside any call, and the state arrives without a context
+	// (newState ends with L.RemoveContext(), which puts the VM back on the
+	// deadline-free mainLoop), so without this a file that never returns keeps
+	// the process attached at 100% CPU printing nothing.
+	ctx, cancel := context.WithTimeout(context.Background(), testFileTimeout)
+	defer cancel()
+	L.SetContext(ctx)
 	runErr := L.PCall(0, 0, nil)
+	L.RemoveContext()
+	if runErr != nil && ctx.Err() != nil {
+		runErr = fmt.Errorf("il file ha superato %s: %w", testFileTimeout, runErr)
+	}
 	// Listed even when the file failed: a missing route is often why.
 	if len(net.unmatched) > 0 {
 		missing := fmt.Errorf("richieste senza route:\n    %s", strings.Join(net.unmatched, "\n    "))

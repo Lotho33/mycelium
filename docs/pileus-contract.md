@@ -183,8 +183,9 @@ first frame before jumping. Ignored for live streams.
 Prepared on the server (`internal/downloads`), then fetched by the device.
 
 - **Availability**: a plugin lists the `download` capability in `ListPlugins`
-  only if its manifest opts in *and* the server has ffmpeg. Live streams and
-  non-HLS sources are never downloadable.
+  only if its manifest opts in *and* the server has ffmpeg (not needed for
+  music and podcast plugins). Live streams are never downloadable, nor are
+  non-HLS sources outside music and podcasts (see "Songs and episodes").
 - **`GetDownloadOptions(plugin_id, stream_id)`** → `available` (+
   `unavailable_reason` to show as-is), `duration_sec`, `variants` (best
   first, each with `estimated_bytes`, `label`, `bandwidth_is_peak` = estimate
@@ -231,6 +232,17 @@ Prepared on the server (`internal/downloads`), then fetched by the device.
   whole file. With the server option "delete after the device fetched it"
   the server copy goes (`fetched = true` otherwise).
 
+- **Songs and episodes**: a music/podcast plugin's stream that is one plain
+  audio file is kept as the source serves it. The options hold a single
+  variant and no tracks; `variant_id` may be empty. `container` is the real
+  format, told from the bytes (`webm`, `m4a`, `mp3`, `ogg`, `aac`, `flac`,
+  `wav`, `mka`, `mp4` for a video podcast), and is the extension in
+  `file_url`; it is **empty until the download is completed**. An album goes
+  through `CreateDownloads` (max 200 items a call): each song is resolved
+  only when its turn comes, one at a time with a few seconds in between, next
+  to the video downloads rather than behind them. They wait while someone
+  watches a video, not while someone listens.
+
 ## Logo readability (`logo_meta`)
 
 `CatalogItem`, `MovieDetails`, `SeriesDetails` and `MyListItem` carry
@@ -239,14 +251,9 @@ first response with a new logo has it unset (the core measures it in the
 background, once per URL, cached 30 days); later ones have it. `logo_url`
 itself is passed through unchanged.
 
-- `halo`: `"light"` when the logo needs a light halo on a **dark**
-  background (mostly dark logo, or a big share of it is). Empty otherwise,
-  including logos with a background of their own (`coverage` ≈ 1).
-- To draw on another background, decide from the numbers: WCAG relative
-  luminances `lum_low`/`lum_mid`/`lum_high` (10th/50th/90th percentile of the
-  visible pixels), `dark_share` (< 0.10) and `light_share` (> 0.60). E.g.
-  on a light background, a dark halo when `lum_mid` > 0.6 or
-  `light_share` ≥ 0.35. A low `coverage` means thin strokes: a stronger halo.
+- `edges`, `backdrop_mean`, `backdrop_high`: what the halo rule below needs.
+- `halo`: the older hint, `"light"` when the logo as a whole is mostly dark.
+  It looks at no background; only for a response without `edges`.
 - `width`/`height`: the measured image's size, for the aspect ratio.
 - `color`: dominant colour, 0xRRGGBB.
 - Unset `logo_meta`: fall back to the legacy `url|w|h|dark` suffix some
@@ -255,6 +262,53 @@ itself is passed through unchanged.
 - The logo is measured at the URL the plugin gave, SVG included (drawn to
   a raster for the measurement only): a plugin hands out SVG logos as they
   are, and clients draw them as vectors.
+
+### Halo rule
+
+A halo is drawn only when the logo's contour does not stand out from what is
+really behind it: the title's picture, darkened by the client's own gradient.
+The reference is `internal/logometa/halo.go`; a port must reproduce
+`internal/logometa/testdata/halo_cases.json` (strength within 0.01).
+
+1. **Picture.** `backdrop_mean` / `backdrop_high` (average and 90th percentile
+   luminance) describe the box where a TV home draws the logo — left 2.9% to
+   30.2% of the screen, top 8.5% to 22.5% — in 3 columns x 2 rows, row by row.
+   For third `i` (0-2) of a logo drawn `w` wide (share of the screen) the centre
+   is `x = 0.0292 + w * (i + 0.5) / 3`, its column
+   `min(2, floor((x - 0.0292) / 0.273 * 3))`; take the average of the two rows'
+   means and the larger of their highs. They describe the picture the card
+   carries (`fanart_url`, `catalog_bg_url`, `poster_url`, in the clients'
+   order): ignore them when another one is on screen.
+2. **Gradient.** The opacity `a` of the client's black gradient at `x` darkens
+   both: `under(L, a)` = back to sRGB, times `1 - a`, to luminance again.
+   Several gradients: `1 - (1-a1)(1-a2)`. Android TV: over the left 60% of the
+   screen, 0.933 / 0.667 / 0.055 / 0 at 0 / 0.504 / 0.917 / 1. Vega and Samsung:
+   `heroVignette` and `heroMeta`. The bottom fades do not reach the logo.
+   *Hardware modesto*: no picture, no gradient, both values are 0.0088
+   (`#181528`).
+3. **No `backdrop_*`** but a picture on screen: use 0 and 1 before the gradient.
+   No picture at all: the flat colour drawn.
+4. **What is lost.** For a luminance `L` of the contour on a background `B`,
+   `c = (max + 0.05) / (min + 0.05)` and `lost = clamp(2.5 - c, 0, 1)`. For each
+   third: `(1 - outline)` times the sum of `lum_low` x 0.25, `lum_mid` x 0.5,
+   `lum_high` x 0.25, each as the average of its `lost` on mean and on high.
+   Skip thirds with `share` < 0.08, and the whole rule when `coverage` >= 0.97
+   (a logo with a plate of its own).
+5. **Result.** Strength = the largest of the three thirds, no halo under 0.20.
+   The halo is light when at least 60% of what is lost (each term weighted by
+   `share`) comes from luminances under 0.075, else dark. A light halo on a
+   coloured logo is capped at 0.25 — coloured: the largest and the smallest
+   channel of `color` are at least 64 apart. A bright rim around a red word is
+   the first thing seen; a black word needs it.
+6. **Drawing.** The logo's shape in one colour (light: `#F2F2F0`), blurred with
+   a sigma of 1.7% of its width, at opacity `0.15 + 0.75 * strength`.
+
+`backdrop_*` is often empty, and step 3 is then the normal path: the core skips
+the background of a logo whose answer is the same on any picture, measures none
+at all on a low-end server, and postpones it while somebody is watching. The
+server draws no halos: a low-end client replaces the blur of step 6 with a plain
+gradient of the same colour and opacity. A live home centres its logos and has no left
+gradient: the measured box is not where they are, keep the old behaviour there.
 
 ## La mia lista (`GetMyList` / `SetMyListItem`)
 

@@ -150,13 +150,20 @@ func (m *DBManager) UseInvite(candidate, deviceID string) bool {
 		}
 	}
 	rows.Close()
-	if hit == nil || !hit.Active(now) {
+	// The query above already dropped the revoked and expired invites; Active()
+	// is not used here because it also folds in the device cap, which bounds the
+	// devices an invite may newly pair and not the ones it already carries: a
+	// device re-installing on a full invite must still be re-paired.
+	if hit == nil || hit.RevokedAt != 0 || now.Unix() >= hit.ExpiresAt {
 		return false
 	}
 	for _, d := range hit.Devices {
 		if d == deviceID {
 			return true // the same device pairing again
 		}
+	}
+	if len(hit.Devices) >= InviteMaxDevices {
+		return false // the cap is full: only new devices are refused
 	}
 	devices, _ := json.Marshal(append(hit.Devices, deviceID))
 	res, err := m.db.Exec(`UPDATE pileus_invites SET devices = ? WHERE code = ? AND revoked_at = 0`, string(devices), hit.Code)

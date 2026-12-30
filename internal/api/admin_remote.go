@@ -42,8 +42,16 @@ type remoteAccess interface {
 }
 
 var (
-	remoteMu  sync.Mutex // serializes enable/disable/logout/settings
+	remoteMu  sync.Mutex // guards remoteAcc: the swap and the read of it
 	remoteAcc remoteAccess
+	// remoteOpMu serializes enable/disable/logout/settings and is the one held
+	// across the node's Start/Stop/Logout. Those block while the control server
+	// is unreachable (stopTimeout, and Logout's own timeout: see
+	// internal/remote/tsnet.go), and remoteMu must not be among them: it is
+	// what currentRemote() takes, so every GET /admin/remote/status — the SSE
+	// watcher included, which renders its topics in sequence — would freeze for
+	// the whole operation. Same pattern as the factory reset's logout.
+	remoteOpMu sync.Mutex
 )
 
 // InitRemoteAccess builds the manager around the LAN handler and gRPC server
@@ -306,14 +314,15 @@ func enableRemote(w http.ResponseWriter, r *http.Request) {
 	if remoteUnavailable(w) {
 		return
 	}
-	remoteMu.Lock()
-	defer remoteMu.Unlock()
+	remoteOpMu.Lock()
+	defer remoteOpMu.Unlock()
+	node := currentRemote()
 	if err := managers.Settings.SaveInternal(map[string]any{remoteEnabledKey: "true"}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
 	// Start also restarts a node left in the error state ("Riprova").
-	remoteAcc.Start(remoteOptions())
+	node.Start(remoteOptions())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -321,13 +330,14 @@ func disableRemote(w http.ResponseWriter, r *http.Request) {
 	if remoteUnavailable(w) {
 		return
 	}
-	remoteMu.Lock()
-	defer remoteMu.Unlock()
+	remoteOpMu.Lock()
+	defer remoteOpMu.Unlock()
+	node := currentRemote()
 	if err := managers.Settings.SaveInternal(map[string]any{remoteEnabledKey: "false"}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	remoteAcc.Stop()
+	node.Stop()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -337,14 +347,15 @@ func logoutRemote(w http.ResponseWriter, r *http.Request) {
 	if remoteUnavailable(w) {
 		return
 	}
-	remoteMu.Lock()
-	defer remoteMu.Unlock()
-	if err := remoteAcc.Logout(r.Context()); err != nil {
+	remoteOpMu.Lock()
+	defer remoteOpMu.Unlock()
+	node := currentRemote()
+	if err := node.Logout(r.Context()); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
 	if managers.Settings.GetBool(remoteEnabledKey, false) {
-		remoteAcc.Start(remoteOptions())
+		node.Start(remoteOptions())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -407,16 +418,17 @@ func saveRemoteSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	remoteMu.Lock()
-	defer remoteMu.Unlock()
+	remoteOpMu.Lock()
+	defer remoteOpMu.Unlock()
+	node := currentRemote()
 	if err := managers.Settings.SaveInternal(save); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
 	// Applied by restarting the node, not the process (the API token alone
 	// doesn't touch the node).
-	if remoteAcc.Running() && !tokenOnly {
-		remoteAcc.Start(remoteOptions())
+	if node.Running() && !tokenOnly {
+		node.Start(remoteOptions())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

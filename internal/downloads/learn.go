@@ -57,8 +57,13 @@ func hourlyQuality(pluginID string, now time.Time) [24]int {
 
 // usualMaxHeight is the best height pluginID served recently at any hour.
 func usualMaxHeight(pluginID string, now time.Time) int {
+	return usualOf(hourlyQuality(pluginID, now))
+}
+
+// usualOf is the best height in a quality snapshot.
+func usualOf(q [24]int) int {
 	best := 0
-	for _, v := range hourlyQuality(pluginID, now) {
+	for _, v := range q {
 		best = max(best, v)
 	}
 	return best
@@ -68,7 +73,11 @@ func usualMaxHeight(pluginID string, now time.Time) int {
 // (wrapping midnight) in which pluginID reached its best quality. "" when
 // there isn't enough data, or the quality doesn't depend on the hour.
 func learnedWindow(pluginID string, now time.Time) string {
-	q := hourlyQuality(pluginID, now)
+	return windowFrom(hourlyQuality(pluginID, now))
+}
+
+// windowFrom is learnedWindow on a snapshot the caller already read.
+func windowFrom(q [24]int) string {
 	covered, best := 0, 0
 	for _, v := range q {
 		if v >= 0 {
@@ -108,16 +117,50 @@ func learnedWindow(pluginID string, now time.Time) string {
 	return fmt.Sprintf("%02d:00-%02d:00", bestStart, (bestStart+bestLen)%24)
 }
 
+// pluginWindow is the window the manifest declares, when it parses.
+func pluginWindow(pluginID string) (string, bool) {
+	if h := pluginDownloadConfig(pluginID).PreferredHours; h != "" {
+		if _, ok := parseWindow(h); ok {
+			return h, true
+		}
+	}
+	return "", false
+}
+
 // preferredWindow is the download window for pluginID: the manifest's
 // preferred_hours, else the learned one. source is "plugin", "learned" or "".
 func preferredWindow(pluginID string, now time.Time) (hours, source string) {
-	if h := pluginDownloadConfig(pluginID).PreferredHours; h != "" {
-		if _, ok := parseWindow(h); ok {
-			return h, "plugin"
-		}
+	if h, ok := pluginWindow(pluginID); ok {
+		return h, "plugin"
 	}
 	if h := learnedWindow(pluginID, now); h != "" {
 		return h, "learned"
 	}
 	return "", ""
+}
+
+// preferredWindowOf is the same on a snapshot the caller already read, so a
+// caller that needs both the usual height and the window reads the table once.
+func preferredWindowOf(pluginID string, q [24]int) (hours, source string) {
+	if h, ok := pluginWindow(pluginID); ok {
+		return h, "plugin"
+	}
+	if h := windowFrom(q); h != "" {
+		return h, "learned"
+	}
+	return "", ""
+}
+
+// windowCache resolves the download window at most once per plugin: the
+// scheduler walks the queue blob by blob and the window belongs to the plugin,
+// not to the blob, so reading it per blob makes a tick cost grow with the queue.
+type windowCache map[string]string
+
+func (c windowCache) window(pluginID string, now time.Time) string {
+	h, ok := c[pluginID]
+	if !ok {
+		h, _ = preferredWindow(pluginID, now)
+		c[pluginID] = h
+	}
+	return h
 }

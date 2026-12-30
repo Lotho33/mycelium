@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -506,6 +507,15 @@ func resolvesInside(dir, full string) bool {
 	if err != nil {
 		return false
 	}
+	return resolvesInsideRoot(root, full)
+}
+
+// resolvesInsideRoot is resolvesInside for a directory whose symlinks are
+// already resolved. EvalSymlinks walks the path one component at a time, so a
+// caller that checks paths in the same directory over and over pays that walk
+// again for nothing: it resolves the directory once and reuses it here (see
+// buildStorageModule).
+func resolvesInsideRoot(root, full string) bool {
 	resolved, err := filepath.EvalSymlinks(full)
 	if os.IsNotExist(err) {
 		// Not created yet (a file, or a sub-directory write_json will make):
@@ -1346,13 +1356,14 @@ func (m *LuaPluginManager) CallEntrypointJSON(pluginID, ep string, args map[stri
 func (m *LuaPluginManager) CallEntrypointJSONCtx(ctx context.Context, pluginID, ep string, args map[string]any, profileID string) (json.RawMessage, error) {
 	if coalescibleRead(ep) {
 		if key, ok := readKey(pluginID, ep, profileID, args); ok {
-			// Detached from the caller's cancellation (others may be waiting on
-			// it), not from its device: a plugin orders its sources by what the
-			// device plays (client_caps), so only devices alike share a read.
+			// Not bound to one caller's cancellation (others may be waiting on
+			// it), and not from its device either: a plugin orders its sources by
+			// what the device plays (client_caps), so only devices alike share a
+			// read. The flight is cancelled once its last caller has gone away.
 			remote, caps := ClientRemote(ctx), ClientCapsFrom(ctx)
-			dev := WithClientCaps(WithClientRemote(context.Background(), remote), caps)
 			key += "\x00" + strconv.FormatBool(remote) + "\x00" + caps.String()
-			return m.readCo.do(key, func() (json.RawMessage, error) {
+			return m.readCo.do(ctx, key, func(flightCtx context.Context) (json.RawMessage, error) {
+				dev := WithClientCaps(WithClientRemote(flightCtx, remote), caps)
 				return m.callEntrypointJSON(dev, pluginID, ep, args, profileID, nil, false, 0)
 			})
 		}
@@ -1391,18 +1402,30 @@ func (m *LuaPluginManager) callEntrypointJSON(parent context.Context, pluginID, 
 		class = classBackground
 	}
 	var out json.RawMessage
+	var tooBig bool
+	var resultBytes int
 	err := m.runEntrypoint(parent, pluginID, ep, args, profileID, onProgress, class, acquireWait,
 		func(ret lua.LValue) {
 			if ret == lua.LNil {
 				out = json.RawMessage("null")
 				return
 			}
+			g := newLuaConvGuard()
 			var buf bytes.Buffer
-			luaValueToJSON(&buf, ret)
+			luaValueToJSONGuarded(&buf, ret, g)
+			resultBytes = buf.Len()
+			if g.overJSON() {
+				tooBig = true
+				return
+			}
 			out = buf.Bytes()
 		})
 	if err != nil {
 		return nil, err
+	}
+	if tooBig {
+		return nil, fmt.Errorf("plugin %q %s: risultato di %d MiB, il limite è %d MiB",
+			pluginID, ep, (resultBytes+(1<<20)-1)/(1<<20), maxLuaResultJSONBytes/(1<<20))
 	}
 	return out, nil
 }
@@ -1505,6 +1528,9 @@ func luaValueToJSON(w *bytes.Buffer, v lua.LValue) {
 }
 
 func luaValueToJSONGuarded(w *bytes.Buffer, v lua.LValue, g *luaConvGuard) {
+	if g.overJSON() {
+		return // past the cap: stop appending, the caller reports the refusal
+	}
 	switch val := v.(type) {
 	case *lua.LNilType:
 		w.WriteString("null")
@@ -1526,6 +1552,7 @@ func luaValueToJSONGuarded(w *bytes.Buffer, v lua.LValue, g *luaConvGuard) {
 		}
 	case lua.LString:
 		writeJSONString(w, string(val))
+		g.chargeJSON(w.Len())
 	case *lua.LTable:
 		if !g.enter(val) {
 			w.WriteString("null") // cycle / too deep / too many tables
@@ -1533,8 +1560,10 @@ func luaValueToJSONGuarded(w *bytes.Buffer, v lua.LValue, g *luaConvGuard) {
 		}
 		luaTableToJSON(w, val, g)
 		g.leave(val)
+		g.chargeJSON(w.Len())
 	default:
 		writeJSONString(w, v.String())
+		g.chargeJSON(w.Len())
 	}
 }
 
@@ -2104,6 +2133,16 @@ func (m *LuaPluginManager) DownloadConfig(pluginID string) LuaManifestDownload {
 		return LuaManifestDownload{}
 	}
 	return p.Manifest.Download
+}
+
+// IsAudio reports whether pluginID is a music or podcast plugin (its
+// "music" / "podcast" capability).
+func (m *LuaPluginManager) IsAudio(pluginID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.plugins[pluginID]
+	return ok && (slices.Contains(p.Manifest.Exposes.Capabilities, "music") ||
+		slices.Contains(p.Manifest.Exposes.Capabilities, "podcast"))
 }
 
 // ShouldSkipProxy reports whether pluginID's resolved stream URL should

@@ -10,6 +10,9 @@
 // to the file size; every job is checked against a quota and a free-space
 // margin, finished files expire, identical downloads share one file, and a
 // file can be dropped once the device confirmed it has it.
+//
+// Songs and podcast episodes, which are one plain file, take a simpler road:
+// see raw.go.
 package downloads
 
 import (
@@ -136,6 +139,7 @@ func paceFactor() float64 { return settingFloat("download_pace", 2) }
 type liveJob struct {
 	cancel   context.CancelFunc
 	upgrade  bool // background quality upgrade: invisible to the client
+	raw      bool // a direct audio file: runs in its own lane (raw.go)
 	progress float64
 	bytes    int64
 	paused   bool
@@ -159,6 +163,7 @@ type Manager struct {
 	mu       sync.Mutex
 	live     map[string]*liveJob // blobID ->
 	options  map[string]cachedOptions
+	audio    audioLane
 	kick     chan struct{}
 	createMu sync.Mutex
 
@@ -204,6 +209,7 @@ func Init(dir string, resolve Resolver) (*Manager, error) {
 		now:     time.Now,
 		live:    map[string]*liveJob{},
 		options: map[string]cachedOptions{},
+		audio:   audioLane{streak: map[string]int{}, hold: map[string]time.Time{}},
 		kick:    make(chan struct{}, 1),
 	}
 	m.runJob = m.runBlob
@@ -217,8 +223,14 @@ func (m *Manager) Start(ctx context.Context) {
 	core.SafeGo("downloads/cleanup", func() { m.cleanupLoop(ctx) })
 }
 
-// FFmpegAvailable reports whether downloads can run at all.
+// FFmpegAvailable reports whether HLS downloads can run at all.
 func (m *Manager) FFmpegAvailable() bool { return m.ffmpeg != "" }
+
+// CanDownload reports whether this server can run pluginID's downloads:
+// direct audio files need no ffmpeg.
+func (m *Manager) CanDownload(pluginID string) bool {
+	return m.FFmpegAvailable() || isAudioPlugin(pluginID)
+}
 
 func (m *Manager) wake() {
 	select {
@@ -235,12 +247,28 @@ func (m *Manager) workDir(id string) string    { return filepath.Join(m.dir, id+
 func (m *Manager) upPartPath(id string) string { return filepath.Join(m.dir, id+".up.mkv.part") }
 func (m *Manager) upWorkDir(id string) string  { return filepath.Join(m.dir, id+".up.work") }
 
+// rawPath is finalPath for a direct audio file of the given container.
+func (m *Manager) rawPath(id, container string) string {
+	return filepath.Join(m.dir, id+"."+container)
+}
+
+// filePath is where b's finished file is.
+func (m *Manager) filePath(b *blob) string {
+	if b.Raw {
+		return m.rawPath(b.ID, b.Container)
+	}
+	return m.finalPath(b.ID)
+}
+
 func (m *Manager) removeBlobFiles(id string) {
 	_ = os.Remove(m.finalPath(id))
 	_ = os.Remove(m.partPath(id))
 	_ = os.RemoveAll(m.workDir(id))
 	_ = os.Remove(m.upPartPath(id))
 	_ = os.RemoveAll(m.upWorkDir(id))
+	for c := range containerTypes {
+		_ = os.Remove(m.rawPath(id, c))
+	}
 }
 
 // ─── space ───────────────────────────────────────────────────────────────────
@@ -261,9 +289,17 @@ func (m *Manager) usedBytes() int64 {
 }
 
 // AvailableBytes is how much downloads may still use: the smaller of the
-// quota headroom and the disk's free space above the safety margin.
+// quota headroom and the disk's free space above the safety margin. Measured
+// fresh on every call: a running job re-reads it per segment to notice the
+// disk filling up underneath it.
 func (m *Manager) AvailableBytes() int64 {
-	avail := quotaBytes() - m.usedBytes()
+	return m.availableBytes(m.usedBytes())
+}
+
+// availableBytes is AvailableBytes with used supplied by a caller that already
+// walked the dir, so it does not pay for a second walk.
+func (m *Manager) availableBytes(used int64) int64 {
+	avail := quotaBytes() - used
 	if free, ok := diskFree(m.dir); ok {
 		if byDisk := free - minFreeBytes(); byDisk < avail {
 			avail = byDisk
@@ -274,7 +310,8 @@ func (m *Manager) AvailableBytes() int64 {
 
 // Usage returns (quota, used, available) for the dashboard / ListDownloads.
 func (m *Manager) Usage() (quota, used, available int64) {
-	return quotaBytes(), m.usedBytes(), m.AvailableBytes()
+	used = m.usedBytes()
+	return quotaBytes(), used, m.availableBytes(used)
 }
 
 func spaceError(need, avail int64) error {
@@ -312,6 +349,8 @@ type Options struct {
 	FreeBytes            int64
 	BytesPerSec          int64
 	RetentionDays        int
+
+	raw bool // a direct audio file, not HLS
 }
 
 // OptVariant / OptTrack are the offered choices.
@@ -403,7 +442,10 @@ func (m *Manager) fetchText(ctx context.Context, u string, a *sourceAccess) (str
 	return string(b), err
 }
 
+var errNoFFmpeg = ErrUnavailable{"ffmpeg non è disponibile sul server"}
+
 // probe resolves and parses a stream: master, the media playlist duration.
+// A direct audio file (raw.go) comes back with no variants.
 // Every probe also teaches the per-hour quality statistics.
 func (m *Manager) probe(ctx context.Context, pluginID, streamID, owner string) (Source, Master, float64, error) {
 	src, err := m.resolve(ctx, pluginID, streamID, owner)
@@ -412,6 +454,12 @@ func (m *Manager) probe(ctx context.Context, pluginID, streamID, owner string) (
 	}
 	if src.IsLive {
 		return src, Master{}, 0, ErrUnavailable{"Le dirette non si possono scaricare"}
+	}
+	if !src.IsHLS && isAudioPlugin(pluginID) {
+		return src, Master{}, 0, nil // one plain file: no playlist to read
+	}
+	if !m.FFmpegAvailable() {
+		return src, Master{}, 0, errNoFFmpeg
 	}
 	if !src.IsHLS {
 		return src, Master{}, 0, ErrUnavailable{"Questa sorgente non è scaricabile (è supportato solo lo streaming HLS)"}
@@ -447,12 +495,21 @@ func (m *Manager) Options(ctx context.Context, pluginID, streamID, owner string)
 	if !enabledGlobally() {
 		return unavailable("I download sono disattivati sul server"), nil
 	}
-	if !m.FFmpegAvailable() {
-		return unavailable("ffmpeg non è disponibile sul server"), nil
+	if !m.CanDownload(pluginID) {
+		return unavailable(errNoFFmpeg.Reason), nil
 	}
 	now := m.now()
-	usual := usualMaxHeight(pluginID, now) // before this probe updates it
+	// One read of the learned quality feeds both the usual height and the
+	// window: same plugin, same instant, and both taken before this probe
+	// updates them.
+	q := hourlyQuality(pluginID, now)
+	usual := usualOf(q)
 	src, master, dur, err := m.probe(ctx, pluginID, streamID, owner)
+	o := Options{DurationSec: dur}
+	raw := err == nil && !src.IsHLS
+	if raw {
+		o, err = m.rawOptions(ctx, src)
+	}
 	var ua ErrUnavailable
 	if errors.As(err, &ua) {
 		return unavailable(ua.Reason), nil
@@ -461,15 +518,12 @@ func (m *Manager) Options(ctx context.Context, pluginID, streamID, owner string)
 		return Options{}, err
 	}
 
-	o := Options{
-		Available:     true,
-		DurationSec:   dur,
-		PluginNote:    cfg.Note,
-		FreeBytes:     m.AvailableBytes(),
-		BytesPerSec:   recentBytesPerSec(),
-		RetentionDays: retentionDays(),
-	}
-	o.PreferredHours, o.PreferredHoursSource = preferredWindow(pluginID, now)
+	o.Available = true
+	o.PluginNote = cfg.Note
+	o.FreeBytes = m.AvailableBytes()
+	o.BytesPerSec = recentBytesPerSec(raw)
+	o.RetentionDays = retentionDays()
+	o.PreferredHours, o.PreferredHoursSource = preferredWindowOf(pluginID, q)
 	if src.Extra != nil {
 		o.PluginNotice = src.Extra["download_notice"]
 	}
@@ -495,9 +549,11 @@ func (m *Manager) Options(ctx context.Context, pluginID, streamID, owner string)
 			o.Subtitles = append(o.Subtitles, t)
 		}
 	}
-	best := master.Variants[0].Height
-	o.UsualMaxHeight = max(usual, best)
-	o.QualityBelowUsual = best > 0 && usual > best
+	if !raw {
+		best := master.Variants[0].Height
+		o.UsualMaxHeight = max(usual, best)
+		o.QualityBelowUsual = best > 0 && usual > best
+	}
 
 	m.mu.Lock()
 	for k, c := range m.options { // entries past optionsTTL are never read again
@@ -516,8 +572,10 @@ func (m *Manager) cachedOrFreshOptions(ctx context.Context, pluginID, streamID, 
 	c, ok := m.options[owner+"\x00"+pluginID+"\x00"+streamID]
 	m.mu.Unlock()
 	// A cached Available=true would keep accepting requests after the global
-	// switch was turned off, so the cache is skipped while it is.
-	if ok && enabledGlobally() && m.now().Sub(c.at) <= optionsTTL {
+	// switch was turned off, or after the plugin stopped allowing downloads
+	// (unloaded, or re-uploaded with a manifest without download.enabled), so
+	// the cache is skipped while either is off.
+	if ok && enabledGlobally() && pluginDownloadConfig(pluginID).Enabled && m.now().Sub(c.at) <= optionsTTL {
 		return c.opts, nil
 	}
 	return m.Options(ctx, pluginID, streamID, owner)
@@ -585,6 +643,11 @@ type choice struct {
 func resolveChoice(opts Options, variantID string, audioIDs, subtitleIDs []string) (choice, error) {
 	var c choice
 	chosen := opts.Variants[0]
+	if opts.raw { // one file, nothing to choose
+		c.sel.Raw = true
+		c.label, c.est = chosen.Label, chosen.EstimatedBytes
+		return c, nil
+	}
 	if variantID != "" {
 		if _, _, ok := parseVariantID(variantID); !ok {
 			return c, ErrUnavailable{"qualità non valida"}
@@ -688,6 +751,13 @@ func (m *Manager) CreateBatch(ctx context.Context, r BatchRequest) ([]*Info, int
 		return nil, 0, ErrUnavailable{"troppi contenuti in una sola richiesta (max 200)"}
 	}
 	opts, err := m.cachedOrFreshOptions(ctx, r.PluginID, r.Items[0].StreamID, r.Owner)
+	if isAudioPlugin(r.PluginID) {
+		// A playlist often has a song that is gone: it mustn't refuse the others
+		// when it happens to come first.
+		for i := 1; i < min(3, len(r.Items)) && enabledGlobally() && (err != nil || !opts.Available); i++ {
+			opts, err = m.cachedOrFreshOptions(ctx, r.PluginID, r.Items[i].StreamID, r.Owner)
+		}
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -701,8 +771,9 @@ func (m *Manager) CreateBatch(ctx context.Context, r BatchRequest) ([]*Info, int
 	// One space check for the whole batch, with the first item's estimate
 	// standing in for each (episodes of one season are usually alike).
 	total := c.est * int64(len(r.Items))
-	if need := total + total/10; need > m.AvailableBytes() {
-		return nil, total, spaceError(need, m.AvailableBytes())
+	free := m.AvailableBytes() // one walk for the refusal, message included
+	if need := total + total/10; need > free {
+		return nil, total, spaceError(need, free)
 	}
 	win := m.preferredWindowFor(r.PluginID, r.UsePreferredHours) // once for the whole season
 	var out []*Info
@@ -726,6 +797,7 @@ func (m *Manager) CreateBatch(ctx context.Context, r BatchRequest) ([]*Info, int
 func (m *Manager) createItem(owner, device, pluginID string, meta ItemMeta, c choice, notBefore int64,
 	win string, upgrade, checkSpace bool) (*Info, error) {
 	meta = meta.clamped()
+	upgrade = upgrade && !c.sel.Raw // a direct file has one quality
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
 
@@ -765,18 +837,19 @@ func (m *Manager) createItem(owner, device, pluginID string, meta ItemMeta, c ch
 			return nil, err
 		}
 		if checkSpace {
-			if need := c.est + c.est/10; need > m.AvailableBytes() {
-				return nil, spaceError(need, m.AvailableBytes())
+			free := m.AvailableBytes() // one walk for the refusal, message included
+			if need := c.est + c.est/10; need > free {
+				return nil, spaceError(need, free)
 			}
 		}
 		selJSON, _ := json.Marshal(c.sel)
 		b = &blob{ID: newID()}
 		_, err = managers.DB.Exec(`INSERT INTO dl_blobs(blob_id, dedupe_key, plugin_id, stream_id, owner_id, selection,
 			status, estimated_bytes, quality_label, audio_languages, subtitle_languages, use_window, scheduled_for,
-			created_at, upgrade) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			created_at, upgrade, raw) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			b.ID, key, pluginID, meta.StreamID, owner, string(selJSON), status, c.est, c.label,
 			strings.Join(c.audioLangs, ","), strings.Join(c.subLangs, ","), boolInt(useWindow), sched,
-			now.Unix(), boolInt(upgrade))
+			now.Unix(), boolInt(upgrade), boolInt(c.sel.Raw))
 		if err != nil {
 			return nil, err
 		}
@@ -994,29 +1067,65 @@ func (m *Manager) schedulerLoop(ctx context.Context) {
 	}
 }
 
+// windowClosed puts b off to its preferred window, when it has one and is
+// outside it again (e.g. a retry after a failure). wins caches the plugin's
+// window for the whole tick, so a long queue reads it once.
+func (m *Manager) windowClosed(b *blob, now time.Time, wins windowCache) bool {
+	if !b.UseWindow {
+		return false
+	}
+	h := wins.window(b.PluginID, now)
+	if h == "" {
+		return false
+	}
+	w, ok := parseWindow(h)
+	if !ok || w.contains(now.In(time.Local)) {
+		return false
+	}
+	// Claimed like start claims it: dispatch walks a snapshot, so a Cancel that
+	// committed after the SELECT is invisible here, and writing 'scheduled' over
+	// the state it set would put the canceled download back in the queue — its
+	// files already removed — to run again from zero at the next window.
+	res, err := managers.DB.Exec(`UPDATE dl_blobs SET status=?, scheduled_for=?
+		WHERE blob_id=? AND status IN (?,?)`, StatusScheduled, w.nextStart(now.In(time.Local)).Unix(),
+		b.ID, StatusQueued, StatusScheduled)
+	if err != nil {
+		return false
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false
+	}
+	return true
+}
+
 // dispatch starts due jobs and upgrade checks up to the concurrency limit.
 // Nothing new starts while someone is watching (when that setting is on), and
-// nothing starts at all while downloads are off globally.
+// nothing starts at all while downloads are off globally. Audio files have a
+// lane of their own (dispatchAudio).
 func (m *Manager) dispatch(ctx context.Context) {
+	if !enabledGlobally() {
+		return
+	}
+	m.dispatchAudio(ctx)
+	free := concurrency()
 	m.mu.Lock()
-	free := concurrency() - len(m.live)
+	for _, lj := range m.live {
+		if !lj.raw {
+			free--
+		}
+	}
 	m.mu.Unlock()
-	if free <= 0 || !enabledGlobally() || (pauseWhileStreaming() && streamingActive()) {
+	if free <= 0 || (pauseWhileStreaming() && streamingActive()) {
 		return
 	}
 	now := m.now()
-	for _, b := range blobsWhere(`status IN ('queued','scheduled') AND scheduled_for<=? ORDER BY created_at LIMIT 20`, now.Unix()) {
+	wins := windowCache{}
+	for _, b := range blobsWhere(`raw=0 AND status IN ('queued','scheduled') AND scheduled_for<=? ORDER BY created_at LIMIT 20`, now.Unix()) {
 		if free == 0 {
 			return
 		}
-		if b.UseWindow {
-			if h, _ := preferredWindow(b.PluginID, now); h != "" {
-				if w, ok := parseWindow(h); ok && !w.contains(now.In(time.Local)) {
-					// Window closed again (e.g. retry after a failure): wait for the next one.
-					setBlob(b.ID, `status=?, scheduled_for=?`, StatusScheduled, w.nextStart(now.In(time.Local)).Unix())
-					continue
-				}
-			}
+		if m.windowClosed(b, now, wins) {
+			continue
 		}
 		if m.start(ctx, b, false) {
 			free--
@@ -1040,29 +1149,40 @@ func (m *Manager) start(parent context.Context, b *blob, upgrade bool) bool {
 		cancel()
 		return false
 	}
-	m.live[b.ID] = &liveJob{cancel: cancel, upgrade: upgrade}
+	m.live[b.ID] = &liveJob{cancel: cancel, upgrade: upgrade, raw: b.Raw}
 	m.mu.Unlock()
-	if !upgrade {
-		// dispatch hands us a snapshot: a Cancel/Delete may have committed after
-		// it. Claiming the blob with a conditional write is what keeps their state
-		// final — starting anyway would resurrect a canceled download, and for a
-		// deleted blob would leave a file no dl_blobs row owns (cleanup walks
-		// dl_blobs only, so those bytes would count against the quota forever).
-		res, err := managers.DB.Exec(`UPDATE dl_blobs SET status=?, started_at=?, error='', attempts=attempts+1
+	// dispatch hands us a snapshot: a Cancel/Delete may have committed after
+	// it. Claiming the blob with a conditional write is what keeps their state
+	// final — starting anyway would resurrect a canceled download, and for a
+	// deleted blob would leave a file no dl_blobs row owns (cleanup walks
+	// dl_blobs only, so those bytes would count against the quota forever).
+	// Both kinds of job claim: an upgrade started over a deleted blob muxed and
+	// renamed a final file, and finishUpgrade had no row left to report on.
+	var res sql.Result
+	var qerr error
+	if upgrade {
+		// A no-op write: started_at stays the one of the download itself, which
+		// recentBytesPerSec pairs with completed_at.
+		res, qerr = managers.DB.Exec(`UPDATE dl_blobs SET upgrade_next=upgrade_next
+			WHERE blob_id=? AND status='completed' AND upgrade=1 AND upgrade_next>0`, b.ID)
+	} else {
+		res, qerr = managers.DB.Exec(`UPDATE dl_blobs SET status=?, started_at=?, error='', attempts=attempts+1
 			WHERE blob_id=? AND status IN (?,?)`, StatusRunning, m.now().Unix(), b.ID, StatusQueued, StatusScheduled)
-		lost := err != nil
-		if !lost {
-			if n, _ := res.RowsAffected(); n == 0 {
-				lost = true
-			}
+	}
+	lost := qerr != nil
+	if !lost {
+		if n, _ := res.RowsAffected(); n == 0 {
+			lost = true
 		}
-		if lost {
-			m.mu.Lock()
-			delete(m.live, b.ID)
-			m.mu.Unlock()
-			cancel()
-			return false
-		}
+	}
+	if lost {
+		m.mu.Lock()
+		delete(m.live, b.ID)
+		m.mu.Unlock()
+		cancel()
+		return false
+	}
+	if !upgrade {
 		b.Attempts++
 	}
 
@@ -1100,16 +1220,20 @@ func (m *Manager) finish(b *blob, upgrade bool, err error, canceled bool) {
 		m.finishUpgrade(b, err, canceled)
 		return
 	}
+	if b.Raw {
+		m.audioDone(b, err, canceled)
+	}
 	switch {
 	case err == nil:
 		// A Cancel/Delete racing the job's final write removed the file and
 		// set its own state: a late completed must not leave a file-less blob.
-		if !fileExists(m.finalPath(b.ID)) {
+		cur, _ := loadBlob(b.ID)
+		if cur == nil || !fileExists(m.filePath(cur)) {
 			setBlob(b.ID, `status=?, error=''`, StatusCanceled)
 			return
 		}
 		log.Printf("[downloads] blob %s completato", b.ID)
-		if cur, _ := loadBlob(b.ID); cur != nil && cur.Upgrade {
+		if cur.Upgrade {
 			m.planUpgrade(b.ID, b.PluginID, cur.Height, 0)
 		}
 	case canceled:
@@ -1288,13 +1412,14 @@ func (m *Manager) liveState(blobID string) (progress float64, bytes int64, pause
 
 // ─── speed ───────────────────────────────────────────────────────────────────
 
-// recentBytesPerSec averages the throughput of the last completed downloads.
-func recentBytesPerSec() int64 {
+// recentBytesPerSec averages the throughput of the last completed downloads
+// of the same kind (direct audio files, or HLS).
+func recentBytesPerSec(raw bool) int64 {
 	var bps sql.NullFloat64
 	_ = managers.DB.QueryRow(`SELECT AVG(CAST(file_bytes AS REAL) / (completed_at - started_at)) FROM (
 		SELECT file_bytes, completed_at, started_at FROM dl_blobs
-		WHERE status=? AND completed_at > started_at AND started_at > 0
-		ORDER BY completed_at DESC LIMIT 5)`, StatusCompleted).Scan(&bps)
+		WHERE status=? AND raw=? AND completed_at > started_at AND started_at > 0
+		ORDER BY completed_at DESC LIMIT 5)`, StatusCompleted, boolInt(raw)).Scan(&bps)
 	if !bps.Valid {
 		return 0
 	}

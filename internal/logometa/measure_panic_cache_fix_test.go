@@ -38,14 +38,12 @@ func TestFixPanicInMeasureIsRemembered(t *testing.T) {
 
 			u := "https://example.com/" + c.name
 			var downloads atomic.Int32
-			origFetch := fetch
 			// fetchImage hands the body to decode(): the panic is the one a
 			// hostile plugin logo raises on the measuring path.
-			fetch = func(_ context.Context, _ string) (image.Image, error) {
+			setHook(t, &fetch, func(_ context.Context, _ string) (image.Image, error) {
 				downloads.Add(1)
 				return c.load()
-			}
-			t.Cleanup(func() { fetch = origFetch })
+			})
 
 			// The measurement has settled once the URL left the queue: pending
 			// is cleared by measure() itself, panic or not.

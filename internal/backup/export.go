@@ -89,8 +89,10 @@ func ExportToFile(path, passphrase string) error {
 
 func writeArchive(w io.Writer) error {
 	zw := zip.NewWriter(w)
+	// Default level: the admin waits for this download, and the last levels
+	// cost several times the CPU for a couple of percent of archive size.
 	zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
-		return flate.NewWriter(out, flate.BestCompression)
+		return flate.NewWriter(out, flate.DefaultCompression)
 	})
 
 	man, _ := json.MarshalIndent(Manifest{

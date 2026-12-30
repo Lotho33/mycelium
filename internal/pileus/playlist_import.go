@@ -329,6 +329,21 @@ func forgetImports(profileID string) {
 	dropImports(func(j *importJob) bool { return profileID == "" || j.ProfileID == profileID })
 }
 
+// forgetPlaylistImports clears the playlist link from the jobs that made it:
+// its row is gone, and while PlaylistID is not empty makePlaylist builds
+// nothing and every choice on the job asks for a playlist that does not exist.
+// The caller must hold neither lock: a choice takes imports then playlistMu.
+func forgetPlaylistImports(playlistID string) {
+	imports.Lock()
+	defer imports.Unlock()
+	for _, j := range imports.jobs {
+		if j.PlaylistID == playlistID {
+			j.PlaylistID = ""
+			j.save()
+		}
+	}
+}
+
 func dropImports(match func(*importJob) bool) {
 	imports.jobs = slices.DeleteFunc(imports.jobs, func(j *importJob) bool {
 		if !match(j) {
@@ -819,6 +834,14 @@ func RemoveFromPlaylistAdmin(id, mediaID string) error {
 // the delete, since PutPlaylist is an upsert (see DeletePlaylist).
 func DeletePlaylistAdmin(id string) error {
 	playlistMu.Lock()
-	defer playlistMu.Unlock()
-	return managers.DB.DeletePlaylist(id)
+	err := managers.DB.DeletePlaylist(id)
+	playlistMu.Unlock()
+	if err != nil {
+		return err
+	}
+	// The jobs that made it, as deletePlaylistsForOwner does for a profile's:
+	// let go of the playlist, so they can build it again from what they found.
+	// Outside playlistMu: a choice holds imports and then takes it.
+	forgetPlaylistImports(id)
+	return nil
 }

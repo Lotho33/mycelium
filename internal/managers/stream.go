@@ -258,10 +258,18 @@ func (r *sessionRegistry) Get(token string) (*StreamSession, bool) {
 // ActiveWithin reports whether a playback session fetched something through
 // the proxy within d, i.e. someone is watching (downloads pause for it).
 func (r *sessionRegistry) ActiveWithin(d time.Duration) bool {
+	return r.ActiveWithinFunc(d, func(*StreamSession) bool { return true })
+}
+
+// ActiveWithinFunc is ActiveWithin among the sessions counts accepts.
+func (r *sessionRegistry) ActiveWithinFunc(d time.Duration, counts func(*StreamSession) bool) bool {
 	cutoff := time.Now().Add(-d)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, s := range r.sessions {
+		if !counts(s) {
+			continue
+		}
 		s.mu.Lock()
 		recent := s.lastSeen.After(cutoff)
 		s.mu.Unlock()

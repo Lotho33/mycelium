@@ -89,6 +89,10 @@ func upsertEgress(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "JSON non valido", http.StatusBadRequest)
 		return
 	}
+	// Enabled only decides the state of a profile that is not in the registry
+	// yet: UpsertEgressProfile keeps the stored flag when it replaces one, so
+	// editing an exit cannot switch it back on (the dashboard never sends the
+	// field). Turning an exit on and off is POST /admin/egress/{name}/enabled.
 	if err := managers.UpsertEgressProfile(managers.EgressProfile{
 		Name:     body.Name,
 		Kind:     body.Kind,

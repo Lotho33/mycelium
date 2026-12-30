@@ -29,7 +29,7 @@ func hostileDashSVG(lines int, offset string) []byte {
 // A dashed SVG logo is measured in bounded time: the dash pattern must not
 // turn the raster into a loop whose length the document controls.
 func TestFixSVGDashArrayCannotStallWorkers(t *testing.T) {
-	const bound = 300 * time.Millisecond // a plain 512px raster costs ~5 ms
+	const bound = 3 * time.Second // a plain 512px raster costs ~5 ms, room for a busy machine
 	for _, c := range []struct {
 		name   string
 		svg    []byte

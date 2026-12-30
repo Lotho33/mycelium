@@ -57,11 +57,11 @@ func deriveAEAD(pass string, salt []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func chunkNonce(prefix []byte, i uint32) []byte {
-	n := make([]byte, 12)
-	copy(n, prefix)
-	binary.BigEndian.PutUint32(n[8:], i)
-	return n
+// chunkNonce writes chunk i's nonce into dst (noncePfx+4 bytes), which the
+// caller keeps across chunks.
+func chunkNonce(dst, prefix []byte, i uint32) {
+	copy(dst, prefix)
+	binary.BigEndian.PutUint32(dst[noncePfx:], i)
 }
 
 // encryptStream writes src to dst sealed with pass.
@@ -87,6 +87,10 @@ func encryptStream(dst io.Writer, src io.Reader, pass string) error {
 	br := bufio.NewReaderSize(src, encChunk)
 	cur := make([]byte, encChunk)
 	next := make([]byte, encChunk)
+	nonce := make([]byte, noncePfx+4)
+	copy(nonce, prefix)
+	sealed := make([]byte, 0, encChunk+gcmOverhed)
+	ad := []byte{0}
 	n, err := io.ReadFull(br, cur)
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return err
@@ -101,11 +105,12 @@ func encryptStream(dst io.Writer, src io.Reader, pass string) error {
 			return rerr
 		}
 		last := m == 0
-		ad := []byte{0}
+		ad[0] = 0
 		if last {
 			ad[0] = 1
 		}
-		sealed := aead.Seal(nil, chunkNonce(prefix, i), cur[:n], ad)
+		chunkNonce(nonce, prefix, i)
+		sealed = aead.Seal(sealed[:0], nonce, cur[:n], ad)
 		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(sealed)))
 		if _, err := dst.Write(lenBuf[:]); err != nil {
 			return err
@@ -135,6 +140,10 @@ func decryptStream(dst io.Writer, src io.Reader, pass string) error {
 	prefix := head[saltLen:]
 	var lenBuf [4]byte
 	buf := make([]byte, encChunk+gcmOverhed)
+	nonce := make([]byte, noncePfx+4)
+	copy(nonce, prefix)
+	plain := make([]byte, 0, encChunk)
+	ad := []byte{0}
 	for i := uint32(0); ; i++ {
 		if _, err := io.ReadFull(src, lenBuf[:]); err != nil {
 			return fmt.Errorf("%w (file troncato)", ErrWrongPassphrase)
@@ -146,12 +155,14 @@ func decryptStream(dst io.Writer, src io.Reader, pass string) error {
 		if _, err := io.ReadFull(src, buf[:l]); err != nil {
 			return fmt.Errorf("%w (file troncato)", ErrWrongPassphrase)
 		}
-		nonce := chunkNonce(prefix, i)
+		chunkNonce(nonce, prefix, i)
 		// Try "not last" first: every chunk but one is.
-		plain, err := aead.Open(nil, nonce, buf[:l], []byte{0})
+		ad[0] = 0
+		plain, err = aead.Open(plain[:0], nonce, buf[:l], ad)
 		last := false
 		if err != nil {
-			plain, err = aead.Open(nil, nonce, buf[:l], []byte{1})
+			ad[0] = 1
+			plain, err = aead.Open(plain[:0], nonce, buf[:l], ad)
 			if err != nil {
 				return ErrWrongPassphrase
 			}

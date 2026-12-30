@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,6 +19,30 @@ var proxyBlockPrivate = os.Getenv("MYCELIUM_PROXY_BLOCK_PRIVATE") == "1"
 // cgnatNet is 100.64.0.0/10, also used by Tailscale/Headscale peers
 // (net.IP.IsPrivate doesn't cover it).
 var cgnatNet = &net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+
+// nat64Prefixes are the two RFC 6052 NAT64 blocks whose addresses encode an
+// IPv4 target in their last 32 bits: the well-known prefix and the local-use
+// one. A NAT64 gateway on the path translates them back, so
+// 64:ff9b::7f00:0001 is 127.0.0.1 and 64:ff9b:1::a9fe:a9fe is the cloud
+// metadata address.
+var nat64Prefixes = []*net.IPNet{
+	{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)},
+	{IP: net.ParseIP("64:ff9b:1::"), Mask: net.CIDRMask(32, 128)},
+}
+
+// nat64EmbeddedIP returns the IPv4 address ip encodes as a NAT64 address, or
+// nil if ip is not one.
+func nat64EmbeddedIP(ip net.IP) net.IP {
+	if len(ip) != net.IPv6len {
+		return nil
+	}
+	for _, p := range nat64Prefixes {
+		if p.Contains(ip) {
+			return ip[12:16]
+		}
+	}
+	return nil
+}
 
 // lookupIPAddr is the public-resolver lookup, indirected so tests can fake
 // DNS (e.g. rebinding). It reads net.DefaultResolver at call time: a method
@@ -162,9 +187,15 @@ func dialCandidates(ips []net.IPAddr, preferV6 bool) []net.IP {
 
 // BlockedProxyIP reports whether ip must never be a fetch target: loopback,
 // link-local (cloud metadata included), multicast and unspecified always;
-// RFC1918/ULA/CGNAT only with MYCELIUM_PROXY_BLOCK_PRIVATE=1.
+// RFC1918/ULA/CGNAT only with MYCELIUM_PROXY_BLOCK_PRIVATE=1. A NAT64 address
+// is judged by the IPv4 it encodes.
 func BlockedProxyIP(ip net.IP) bool {
 	if ip == nil {
+		return true
+	}
+	// The checks below only know the native IPv6 prefixes, so an address that
+	// encodes its target as IPv4 has to be re-checked as that IPv4.
+	if emb := nat64EmbeddedIP(ip); emb != nil && BlockedProxyIP(emb) {
 		return true
 	}
 	if ip.IsLoopback() ||
@@ -249,6 +280,16 @@ func GuardedDialContext(base func(ctx context.Context, network, addr string) (ne
 // only, see guardLookup), so a slow resolver doesn't stall the player.
 const checkURLNotSSRFTimeout = 3 * time.Second
 
+// checkURLScheme allows only http(s) targets. The host checks below mean
+// nothing for another scheme (file://, gopher://, chrome://…), yet the URL is
+// handed to the browser service verbatim, so it is refused here instead.
+func checkURLScheme(u *url.URL) error {
+	if s := strings.ToLower(u.Scheme); s != "http" && s != "https" {
+		return fmt.Errorf("proxy: unsupported URL scheme %q", u.Scheme)
+	}
+	return nil
+}
+
 // CheckURLNotSSRF resolves rawURL's host and rejects it if any resolved IP
 // is blocked by BlockedProxyIP. It is for the browser-service relay, which
 // hands the URL to another process: that path gets the same check as a
@@ -260,6 +301,9 @@ func CheckURLNotSSRF(ctx context.Context, rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("proxy: invalid URL %q: %w", rawURL, err)
+	}
+	if err := checkURLScheme(u); err != nil {
+		return err
 	}
 	host := u.Hostname()
 	if host == "" {

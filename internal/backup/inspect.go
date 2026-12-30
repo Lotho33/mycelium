@@ -82,6 +82,21 @@ func stagedFiles() string { return filepath.Join(stagedDir(), "files") }
 // Stage unpacks an uploaded backup (opened with passphrase if it is sealed)
 // into the staging directory, replacing any earlier one, and describes it.
 func Stage(src io.Reader, passphrase string) (*Summary, error) {
+	// The upload is spooled first: src is a request body and the server sets no
+	// read timeout, so reading it under mu would stall every other backup call
+	// (status, discard, apply, and the setup page's save) for the whole transfer.
+	upload, err := spoolUpload(src)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(upload)
+
+	up, err := os.Open(upload)
+	if err != nil {
+		return nil, err
+	}
+	defer up.Close()
+
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -92,7 +107,7 @@ func Stage(src io.Reader, passphrase string) (*Summary, error) {
 	if err := os.MkdirAll(stagedDir(), 0o700); err != nil {
 		return nil, err
 	}
-	sum, err := stage(src, passphrase)
+	sum, err := stage(up, passphrase)
 	if err != nil {
 		os.RemoveAll(stagedDir())
 		return nil, err
@@ -103,6 +118,30 @@ func Stage(src io.Reader, passphrase string) (*Summary, error) {
 		return nil, err
 	}
 	return sum, nil
+}
+
+// spoolUpload copies an uploaded backup into a temporary file of the backups
+// directory, the way Export builds one: the transfer is over once it returns,
+// so nothing reads the network while holding mu.
+func spoolUpload(src io.Reader) (string, error) {
+	if err := os.MkdirAll(backupsDir(), 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(backupsDir(), ".upload-*")
+	if err != nil {
+		return "", err
+	}
+	// Removed by the caller once the spool has been read.
+	name := tmp.Name()
+	_, err = io.Copy(tmp, src)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 func stage(src io.Reader, passphrase string) (*Summary, error) {
@@ -265,6 +304,25 @@ func openStagedDB() (*sql.DB, error) {
 		return nil, err
 	}
 	return sql.Open("sqlite", "file:"+stagedDB()+"?mode=ro")
+}
+
+// stagedHasTable reports whether the staged database has a table. A backup
+// made by an older version simply lacks the tables this one added: a copy
+// whose condition names one of them would fail (and take the whole import
+// down with it, all copies share one transaction), so the callers must not
+// mention a table the backup doesn't have. An unreadable database reports
+// true: the copy then runs and reports why it failed.
+func stagedHasTable(table string) bool {
+	db, err := openStagedDB()
+	if err != nil {
+		return true
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?, 'main')`, table).Scan(&n); err != nil {
+		return true
+	}
+	return n > 0
 }
 
 // stagedPlugin is one plugin directory in the staged files.

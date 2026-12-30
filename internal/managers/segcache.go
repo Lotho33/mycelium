@@ -75,20 +75,30 @@ func (c *segCache) Has(url string) bool {
 // Get returns a copy of the cached body for url, or (nil, false) on miss or
 // expiry. A copy because callers stream it straight to an http.ResponseWriter
 // or rewrite around it.
+//
+// Only the bookkeeping runs under the mutex. A stored body is never mutated
+// again, so the copy happens after the Unlock: holding it across a 512 KiB
+// memcpy would serialise every reader of the proxy behind one copy at a time,
+// and stall Put / Has / the eviction with them.
 func (c *segCache) Get(url string) ([]byte, bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	e, ok := c.items[url]
+	var body []byte
+	if ok {
+		if time.Now().After(e.expiresAt) {
+			c.removeLocked(url, e)
+			ok = false
+		} else {
+			c.lru.MoveToFront(e.elem)
+			body = e.body
+		}
+	}
+	c.mu.Unlock()
 	if !ok {
 		return nil, false
 	}
-	if time.Now().After(e.expiresAt) {
-		c.removeLocked(url, e)
-		return nil, false
-	}
-	c.lru.MoveToFront(e.elem)
-	out := make([]byte, len(e.body))
-	copy(out, e.body)
+	out := make([]byte, len(body))
+	copy(out, body)
 	return out, true
 }
 

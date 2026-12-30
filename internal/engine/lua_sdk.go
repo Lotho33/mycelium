@@ -178,10 +178,7 @@ func RegisterSDK(L *lua.LState, opts SDKOpts, scope *callScope) {
 		if ms > maxSleepMillis {
 			ms = maxSleepMillis
 		}
-		ctx := scope.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := scope.blockCtx(L)
 		select {
 		case <-time.After(time.Duration(ms) * time.Millisecond):
 		case <-ctx.Done():
@@ -233,9 +230,13 @@ func buildNetworkModule(L *lua.LState, opts SDKOpts, scope *callScope) *lua.LTab
 	}))
 
 	// mycelium.network.fetch(url [, opts_table]) → body_string, err_string
+	// L.OptTable evaluates its default eagerly, so the empty opts table of a
+	// call with no opts is built once per LState and shared: fetch only reads
+	// it, and a per-call L.NewTable() would cost ~3 KB on every fetch.
+	noOpts := L.CreateTable(0, 0)
 	t.RawSetString("fetch", L.NewFunction(func(L *lua.LState) int {
 		rawURL := L.CheckString(1)
-		optsTable := L.OptTable(2, L.NewTable())
+		optsTable := L.OptTable(2, noOpts)
 
 		method := strings.ToUpper(optStr(optsTable, "method", "GET"))
 		bodyStr := optStr(optsTable, "body", "")
@@ -702,13 +703,29 @@ func buildCryptoModule(L *lua.LState) *lua.LTable {
 		}
 		plain := make([]byte, len(ciphertext))
 		cipher.NewCBCDecrypter(block, iv).CryptBlocks(plain, ciphertext)
-		// Strip PKCS#7 padding.
-		if n := len(plain); n > 0 {
-			pad := int(plain[n-1])
-			if pad > 0 && pad <= aes.BlockSize && n >= pad {
-				plain = plain[:n-pad]
+		// Strip PKCS#7 padding. CBC carries no MAC, so this is the only check that
+		// can tell a wrong key or a corrupt ciphertext from a good decryption:
+		// every trailing byte must equal the pad count.
+		n := len(plain)
+		pad := 0
+		if n > 0 {
+			pad = int(plain[n-1])
+		}
+		valid := pad > 0 && pad <= aes.BlockSize && pad <= n
+		if valid {
+			for i := n - pad; i < n; i++ {
+				if plain[i] != byte(pad) {
+					valid = false
+					break
+				}
 			}
 		}
+		if !valid {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("invalid PKCS#7 padding"))
+			return 2
+		}
+		plain = plain[:n-pad]
 		L.Push(lua.LString(string(plain)))
 		L.Push(lua.LNil)
 		return 2
@@ -1084,14 +1101,16 @@ func analyzeLogo(fetch func(string) ([]byte, error), url string) (logoInfo, erro
 		normH = maxH
 		normW = (origW * maxH) / origH
 	}
+	// A source wider or taller than the target by orders of magnitude rounds
+	// one of them to 0, and the client sizes its badge from it.
+	normW, normH = max(1, normW), max(1, normH)
 
-	// Sample luminance on a 32×32 thumbnail.
+	// Sample luminance on a 32×32 thumbnail. The thumbnail is square: an
+	// uncapped height from the source aspect ratio would ask for a 32×640000
+	// buffer (a 1×20000 logo passes both guards) and allocate hundreds of MB.
 	const sampleSize = 32
 	sW := sampleSize
-	sH := (origH * sampleSize) / origW
-	if sH < 1 {
-		sH = 1
-	}
+	sH := min(sampleSize, max(1, (origH*sampleSize)/origW))
 
 	thumb := image.NewNRGBA(image.Rect(0, 0, sW, sH))
 	// Draw the image scaled into the thumbnail (nearest-neighbour).
@@ -1209,10 +1228,18 @@ func xmlToLua(L *lua.LState, data []byte) (*lua.LTable, error) {
 
 		switch t := tok.(type) {
 		case xml.StartElement:
-			node := &xmlNode{tbl: L.NewTable()}
+			// CreateTable(0, n) instead of NewTable(): NewTable pre-allocates a
+			// 32-slot array and a 32-entry dict (~2.9 KB), and in a feed almost
+			// every element is a leaf with no attributes and no children, so
+			// both parts go straight to the garbage collector — a 250-item
+			// podcast spent ~2.9 KB per element on tables that held nothing.
+			// The dict is sized to what the element actually has. _attrs stays
+			// a table (empty when there are no attributes) because plugins
+			// walk it with pairs().
+			node := &xmlNode{tbl: L.CreateTable(0, 0)}
 			node.tbl.RawSetString("_tag", lua.LString(t.Name.Local))
 			node.tbl.RawSetString("_text", lua.LString(""))
-			attrs := L.NewTable()
+			attrs := L.CreateTable(0, len(t.Attr))
 			for _, a := range t.Attr {
 				attrs.RawSetString(a.Name.Local, lua.LString(a.Value))
 			}
@@ -1266,6 +1293,12 @@ func xmlToLua(L *lua.LState, data []byte) (*lua.LTable, error) {
 func buildStorageModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 	t := L.NewTable()
 
+	// The plugin directory is the same for every call of this state, and
+	// resolving it walks the path one component at a time: resolve it once here
+	// instead of on every storage call (a task reading 100 files walked it 100
+	// times). See resolvesInsideRoot.
+	pluginRoot, pluginRootErr := filepath.EvalSymlinks(opts.PluginDir)
+
 	// Resolves a file name inside the plugin directory, rejecting traversal.
 	resolvePath := func(name string) (string, error) {
 		if opts.PluginDir == "" {
@@ -1276,7 +1309,7 @@ func buildStorageModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 			return "", fmt.Errorf("storage: invalid path %q", name)
 		}
 		full := filepath.Join(opts.PluginDir, clean)
-		if !resolvesInside(opts.PluginDir, full) {
+		if pluginRootErr != nil || !resolvesInsideRoot(pluginRoot, full) {
 			return "", fmt.Errorf("storage: path %q leaves the plugin directory", name)
 		}
 		return full, nil

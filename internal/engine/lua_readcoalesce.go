@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -13,8 +14,9 @@ import (
 // client retrying a slow call would start a second identical one. Identical
 // calls share one flight, and a successful result is reused briefly.
 //
-// The flight is independent of any caller's context: a caller hanging up
-// doesn't cancel what the others wait for.
+// The flight outlives any single caller: a caller hanging up doesn't cancel
+// what the others wait for, and it is cancelled once the last of them has
+// gone — so a request nobody waits for stops the plugin too.
 
 const (
 	readCacheTTL = 30 * time.Second
@@ -22,9 +24,50 @@ const (
 )
 
 type readFlight struct {
-	done chan struct{}
-	val  json.RawMessage
-	err  error
+	done   chan struct{}
+	val    json.RawMessage
+	err    error
+	cancel context.CancelFunc
+
+	// Guarded by the coalescer's mu. refs: how many callers are waiting;
+	// idle: running while nobody is, it cancels the call when it fires.
+	refs int
+	idle *time.Timer
+}
+
+// abandonedReadGrace is how long a call nobody waits for any more keeps
+// running: a client whose own deadline ran out asks again right away, and must
+// find the call it was waiting for, not start it from scratch.
+var abandonedReadGrace = 5 * time.Second
+
+// wait returns the flight's outcome, or gives up when the caller's ctx ends.
+// Giving up stops the call only when nobody else is waiting for it, nor asks
+// for it again within abandonedReadGrace.
+func (c *readCoalescer) wait(ctx context.Context, key string, f *readFlight) (json.RawMessage, error) {
+	select {
+	case <-f.done:
+		return cloneRaw(f.val), f.err
+	case <-ctx.Done():
+		c.mu.Lock()
+		f.refs--
+		if f.refs == 0 && c.flights[key] == f {
+			f.idle = time.AfterFunc(abandonedReadGrace, func() { c.abandon(key, f) })
+		}
+		c.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// abandon cancels a flight still without callers. It leaves the map first, so
+// a call arriving now starts a new one instead of joining a cancelled one.
+func (c *readCoalescer) abandon(key string, f *readFlight) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f.refs > 0 || c.flights[key] != f {
+		return
+	}
+	delete(c.flights, key)
+	f.cancel()
 }
 
 type readEntry struct {
@@ -59,8 +102,10 @@ func cloneRaw(b json.RawMessage) json.RawMessage {
 	return append(json.RawMessage(nil), b...)
 }
 
-// do runs fn once per key at a time and shares its outcome.
-func (c *readCoalescer) do(key string, fn func() (json.RawMessage, error)) (val json.RawMessage, err error) {
+// do runs fn once per key at a time and shares its outcome. ctx is the
+// caller's: when it ends the caller leaves, and the call behind the flight is
+// cancelled only if it was the last one waiting.
+func (c *readCoalescer) do(ctx context.Context, key string, fn func(context.Context) (json.RawMessage, error)) (json.RawMessage, error) {
 	c.mu.Lock()
 	if c.flights == nil {
 		c.flights = map[string]*readFlight{}
@@ -74,34 +119,43 @@ func (c *readCoalescer) do(key string, fn func() (json.RawMessage, error)) (val 
 		delete(c.cache, key)
 	}
 	if f, ok := c.flights[key]; ok {
+		f.refs++
+		if f.idle != nil {
+			f.idle.Stop()
+			f.idle = nil
+		}
 		c.mu.Unlock()
-		<-f.done
-		return cloneRaw(f.val), f.err
+		return c.wait(ctx, key, f)
 	}
-	f := &readFlight{done: make(chan struct{})}
+	flightCtx, cancel := context.WithCancel(context.Background())
+	f := &readFlight{done: make(chan struct{}), cancel: cancel, refs: 1}
 	c.flights[key] = f
 	c.mu.Unlock()
 
-	// However fn ends — including a panic — the flight must be finished and
-	// removed, or every later identical call would wait on it forever.
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[lua] read coalescer: PANIC recuperato: %v", r)
-			f.val, f.err = nil, fmt.Errorf("panic: %v", r)
-			// The leader's own return values (a recovered panic returns the
-			// zero values, i.e. a silent empty success).
-			val, err = nil, f.err
-		}
-		c.mu.Lock()
-		delete(c.flights, key)
-		if f.err == nil && len(f.val) > 0 && string(f.val) != "null" {
-			c.storeLocked(key, f.val)
-		}
-		c.mu.Unlock()
-		close(f.done)
+	// Its own goroutine: the caller that started it may leave before fn does.
+	go func() {
+		// However fn ends — including a panic — the flight must be finished and
+		// removed, or every later identical call would wait on it forever.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[lua] read coalescer: PANIC recuperato: %v", r)
+				f.val, f.err = nil, fmt.Errorf("panic: %v", r)
+			}
+			c.mu.Lock()
+			if c.flights[key] == f {
+				delete(c.flights, key)
+			}
+			if f.err == nil && len(f.val) > 0 && string(f.val) != "null" {
+				c.storeLocked(key, f.val)
+			}
+			c.mu.Unlock()
+			cancel()
+			close(f.done)
+		}()
+		f.val, f.err = fn(flightCtx)
 	}()
-	f.val, f.err = fn()
-	return cloneRaw(f.val), f.err
+
+	return c.wait(ctx, key, f)
 }
 
 // storeLocked caches a successful, non-empty result. "null" means "not

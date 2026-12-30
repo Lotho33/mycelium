@@ -50,6 +50,14 @@ func (b *tokenBucket) reserve(now time.Time, maxWait time.Duration) (time.Durati
 	return wait, true
 }
 
+// release gives back a token reserve() took for a caller that never got to
+// use it. b.last is left alone so the refill clock doesn't move.
+func (b *tokenBucket) release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tokens++
+}
+
 type limiterStore struct {
 	mu sync.Mutex
 	m  map[string]*tokenBucket // plugin id + "\x00" + name
@@ -104,6 +112,9 @@ func (s *limiterStore) wait(ctx context.Context, plugin, name string, maxWait ti
 	case <-t.C:
 		return true
 	case <-ctx.Done():
+		// The call ended before using the token: hand it back, or the bucket
+		// stays deepened by cancelled callers and later waits get denied.
+		b.release()
 		return false
 	}
 }
@@ -152,7 +163,7 @@ func buildRatelimitModule(L *lua.LState, opts SDKOpts, scope *callScope) *lua.LT
 	t.RawSetString("wait", L.NewFunction(func(L *lua.LState) int {
 		name := L.CheckString(1)
 		maxWait := time.Duration(float64(L.OptNumber(2, 30)) * float64(time.Second))
-		L.Push(lua.LBool(pluginLimiters.wait(scope.parentCtx(), plugin, name, maxWait)))
+		L.Push(lua.LBool(pluginLimiters.wait(scope.blockCtx(L), plugin, name, maxWait)))
 		return 1
 	}))
 

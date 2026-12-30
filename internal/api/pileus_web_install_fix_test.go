@@ -57,6 +57,10 @@ func startPileusWebReleaseServer(t *testing.T, repoSlug, tag string, zipBytes []
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	assetURL = srv.URL + "/download/asset"
+	// The fake server is on loopback: no guard on the download's dialer.
+	origDial := webAssetDial
+	webAssetDial = nil
+	t.Cleanup(func() { webAssetDial = origDial })
 	t.Cleanup(core.SetGitHubAPIBaseForTest(srv.URL))
 	return assetURL
 }

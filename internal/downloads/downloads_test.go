@@ -174,7 +174,7 @@ func TestSignedFilePath(t *testing.T) {
 	SetSignKey([]byte("master"))
 	defer SetSignKey(nil)
 	now := time.Now()
-	p := signedFilePath("abc", "v1", now.Add(time.Hour))
+	p := signedFilePath("abc", containerMKV, "v1", now.Add(time.Hour))
 	// Players that pick a demuxer from the URL need the extension.
 	if !regexp.MustCompile(`\.mkv(\?|$)`).MatchString(p) {
 		t.Fatalf("signed path %q has no .mkv extension before the query", p)

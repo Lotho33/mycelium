@@ -78,12 +78,18 @@ func ensureSchema() error {
 	if _, err := managers.DB.Exec(schema); err != nil {
 		return err
 	}
-	// Added after the table first shipped: gen.EpisodeNumbering, 0 = unknown.
-	_, err := managers.DB.Exec(`ALTER TABLE dl_items ADD COLUMN episode_numbering INTEGER NOT NULL DEFAULT 0`)
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-		err = nil
+	// Added after the tables first shipped.
+	for _, col := range []string{
+		`dl_items ADD COLUMN episode_numbering INTEGER NOT NULL DEFAULT 0`, // gen.EpisodeNumbering, 0 = unknown
+		`dl_blobs ADD COLUMN raw INTEGER NOT NULL DEFAULT 0`,               // a direct audio file (raw.go)
+		`dl_blobs ADD COLUMN container TEXT NOT NULL DEFAULT ''`,           // of a finished raw file
+	} {
+		_, err := managers.DB.Exec(`ALTER TABLE ` + col)
+		if err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 // ─── blobs ───────────────────────────────────────────────────────────────────
@@ -105,24 +111,27 @@ type blob struct {
 	Upgrade                            bool
 	UpgradeAttempts                    int
 	UpgradeNext                        int64
+	Raw                                bool   // a direct audio file (raw.go)
+	Container                          string // raw only: "" until the file is there
 }
 
 const blobCols = `blob_id, dedupe_key, plugin_id, stream_id, owner_id, selection, status, error, progress,
 	estimated_bytes, file_bytes, duration_sec, quality_label, height, audio_languages, subtitle_languages,
-	use_window, scheduled_for, attempts, created_at, started_at, completed_at, upgrade, upgrade_attempts, upgrade_next`
+	use_window, scheduled_for, attempts, created_at, started_at, completed_at, upgrade, upgrade_attempts, upgrade_next,
+	raw, container`
 
 func scanBlob(sc interface{ Scan(...any) error }) (*blob, error) {
 	var b blob
 	var sel string
-	var useWindow, upgrade int
+	var useWindow, upgrade, raw int
 	err := sc.Scan(&b.ID, &b.Key, &b.PluginID, &b.StreamID, &b.Owner, &sel, &b.Status, &b.Error, &b.Progress,
 		&b.EstimatedBytes, &b.FileBytes, &b.DurationSec, &b.QualityLabel, &b.Height, &b.AudioLangs, &b.SubLangs,
 		&useWindow, &b.ScheduledFor, &b.Attempts, &b.CreatedAt, &b.StartedAt, &b.CompletedAt, &upgrade,
-		&b.UpgradeAttempts, &b.UpgradeNext)
+		&b.UpgradeAttempts, &b.UpgradeNext, &raw, &b.Container)
 	if err != nil {
 		return nil, err
 	}
-	b.UseWindow, b.Upgrade = useWindow != 0, upgrade != 0
+	b.UseWindow, b.Upgrade, b.Raw = useWindow != 0, upgrade != 0, raw != 0
 	_ = json.Unmarshal([]byte(sel), &b.Sel)
 	return &b, nil
 }
@@ -226,6 +235,7 @@ type Info struct {
 	Progress                                  float64
 	EstimatedBytes, FileBytes                 int64
 	QualityLabel                              string
+	Container                                 string // file extension; "" while an audio file isn't there yet
 	AudioLangs, SubLangs                      []string
 	CreatedAt, ScheduledFor, CompletedAt      int64
 	ExpiresAt                                 int64
@@ -296,6 +306,10 @@ func (m *Manager) info(it *item, b *blob, shared int) *Info {
 		Shared:         shared > 1,
 		Fetched:        it.FetchedAt > 0,
 		Owner:          it.Owner,
+		Container:      containerMKV,
+	}
+	if b.Raw {
+		in.Container = b.Container
 	}
 	if p, bytes, paused, ok := m.liveState(b.ID); ok {
 		in.Progress, in.FileBytes = p, bytes
@@ -309,11 +323,11 @@ func (m *Manager) info(it *item, b *blob, shared int) *Info {
 		if days := retentionDays(); days > 0 && b.CompletedAt > 0 {
 			in.ExpiresAt = b.CompletedAt + int64(days)*86400
 		}
-		if fi, err := os.Stat(m.finalPath(b.ID)); err == nil {
+		if fi, err := os.Stat(m.filePath(b)); err == nil {
 			// Expiry aligned to the TTL's own day: the dashboard's watcher hashes
 			// this body every tick, so an exp that moved with every render pushed
 			// the "downloads" topic forever. The link still lasts fileURLTTL or more.
-			in.FilePath = signedFilePath(it.ID, fileVersion(fi), m.now().Truncate(fileURLTTL).Add(2*fileURLTTL))
+			in.FilePath = signedFilePath(it.ID, in.Container, fileVersion(fi), m.now().Truncate(fileURLTTL).Add(2*fileURLTTL))
 		}
 	}
 	return in

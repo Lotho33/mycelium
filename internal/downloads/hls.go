@@ -218,6 +218,7 @@ type Selection struct {
 	Bandwidth int64            `json:"bandwidth"`
 	Audio     []TrackCriterion `json:"audio,omitempty"`
 	Subtitles []TrackCriterion `json:"subtitles,omitempty"`
+	Raw       bool             `json:"raw,omitempty"` // a direct audio file (raw.go)
 }
 
 // TrackCriterion identifies a rendition by language and name.

@@ -64,6 +64,14 @@ const (
 // serve archives from loopback).
 var checkSourceURL = core.CheckURLNotSSRF
 
+// sourceDial is the dialer plugin-source downloads go through: the SSRF guard,
+// which dials exactly the addresses it checked. checkSourceURL alone can't pin
+// them: it resolves through another resolver and cache and fails open on a
+// lookup error, while the transport would resolve again, so a source that
+// answers with an internal address the second time (DNS rebinding) would still
+// be fetched. A var: tests serve archives from loopback.
+var sourceDial = core.GuardedDialContext(core.CFDialContext)
+
 var (
 	sourcesMu sync.Mutex
 	// checkMu serialises checks: an automatic round and a click on "check now"
@@ -259,7 +267,8 @@ func githubAPIGet(ctx context.Context, p string) ([]byte, error) {
 }
 
 // sourceHTTPClient downloads from sources: it refuses internal addresses,
-// redirects included (a release asset redirects to GitHub's storage).
+// redirects included (a release asset redirects to GitHub's storage), and dials
+// through the guard so the address it connects to is the one that was checked.
 func sourceHTTPClient() *http.Client {
 	c := &http.Client{
 		Timeout: pluginDownloadTimeout,
@@ -270,9 +279,15 @@ func sourceHTTPClient() *http.Client {
 			return checkSourceURL(req.Context(), req.URL.String())
 		},
 	}
+	// The shared client's dialer is unguarded: keep its settings, not its dialer.
+	t := &http.Transport{}
 	if core.HTTPClient != nil {
-		c.Transport = core.HTTPClient.Transport
+		if shared, ok := core.HTTPClient.Transport.(*http.Transport); ok {
+			t = shared.Clone()
+		}
 	}
+	t.DialContext = sourceDial
+	c.Transport = t
 	return c
 }
 

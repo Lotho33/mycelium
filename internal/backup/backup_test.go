@@ -133,7 +133,9 @@ func TestExportStageApply(t *testing.T) {
 	exec(t, `INSERT INTO pileus_profile_trust(device_id, profile_id) VALUES('d1','p1')`)
 	exec(t, `INSERT INTO plugin_secrets(plugin_id, profile_id, key, value) VALUES('demo','p1','login','anna'),('demo','p2','login','bruno'),('demo','','global','g')`)
 	write(t, core.AppPath("data", "avatars", "p1.jpg"), "jpeg-bytes")
-	write(t, core.AppPath("data", "wireproxy", "casa.conf"), "[Interface]\nPrivateKey = x\n")
+	// A conf the restore accepts: it goes through managers.SaveWireproxyConf
+	// like an upload, so it needs its [Interface] and [Peer].
+	write(t, core.AppPath("data", "wireproxy", "casa.conf"), "[Interface]\nPrivateKey = cHJpdmF0ZS1rZXktMzJieXRlcy1sb25nLWVub3VnaA==\n[Peer]\nPublicKey = cGVlci1rZXktMzJieXRlcy1sb25nLWVub3VnaA==\nEndpoint = 193.32.1.1:51820\n")
 	write(t, core.AppPath("plugins", "demo", "manifest.yaml"), "id: demo\nname: Demo\nversion: 1.2.0\n")
 	write(t, core.AppPath("plugins", "demo", "init.lua"), "return {}\n")
 	write(t, core.AppPath("plugins", "demo", "lib", "util.lua"), "return 1\n")

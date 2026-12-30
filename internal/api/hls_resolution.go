@@ -33,14 +33,25 @@ type variantDimsEntry struct {
 	at   time.Time
 }
 
-var variantDimsCache sync.Map // variant playlist URL → variantDimsEntry
+var variantDimsCache sync.Map // variant playlist URL (fragment dropped) → variantDimsEntry
 
 // variantDimsTTL bounds how long measured dimensions are trusted: the URLs
 // carry short-lived tokens, so entries matter for one playback session.
 const variantDimsTTL = 2 * time.Hour
 
+// variantDimsKey drops a URL's fragment. A sealed stream's resolve appends
+// "#mpk=<key>" and the pre-buffer carries it on the variant URL it measured,
+// while ProxyPlaylist rebuilds that URL without it: the picture size belongs to
+// the media, not to the key, so both must key the entry the same way.
+func variantDimsKey(u string) string {
+	if i := strings.IndexByte(u, '#'); i >= 0 {
+		return u[:i]
+	}
+	return u
+}
+
 func rememberVariantDims(variantURL string, w, h int) {
-	variantDimsCache.Store(variantURL, variantDimsEntry{w: w, h: h, at: time.Now()})
+	variantDimsCache.Store(variantDimsKey(variantURL), variantDimsEntry{w: w, h: h, at: time.Now()})
 	// Drop expired entries now and then (the map is keyed by tokenised URLs).
 	if time.Now().Unix()%16 == 0 {
 		variantDimsCache.Range(func(k, v any) bool {
@@ -53,7 +64,7 @@ func rememberVariantDims(variantURL string, w, h int) {
 }
 
 func lookupVariantDims(variantURL string) (w, h int, ok bool) {
-	v, found := variantDimsCache.Load(variantURL)
+	v, found := variantDimsCache.Load(variantDimsKey(variantURL))
 	if !found {
 		return 0, 0, false
 	}

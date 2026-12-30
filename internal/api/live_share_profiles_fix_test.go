@@ -255,7 +255,9 @@ func TestFixLive_ExpiredLinkStaysCommon(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			liveShareEnv(t)
-			loadLivePlugin(t, tc.id, "", tc.pre, "https://site.example")
+			// Loopback: the tests never fetch the link, and the prebuffer must not
+			// reach a real host.
+			loadLivePlugin(t, tc.id, "", tc.pre, "http://127.0.0.1:1")
 			a, b := tc.id+"-anna", tc.id+"-luca"
 			first := playAs(t, tc.id, "ch", a)
 			playAs(t, tc.id, "ch", b)
@@ -359,7 +361,7 @@ func TestFixRenewal_KeepsTheDevice(t *testing.T) {
 	loadLivePlugin(t, id, "", `local c = mycelium.context.client_caps()
 		if not mycelium.context.client_remote() or not c or c.max_height ~= 1080 or c.audio ~= "aac" then
 			error("wrong device")
-		end`, "https://site.example")
+		end`, "http://127.0.0.1:1")
 	play := playOn(t, id, "film", pileus.Viewer{ProfileID: id + "-anna", Remote: true, Caps: phoneCaps})
 	u, err := url.Parse(play)
 	if err != nil {

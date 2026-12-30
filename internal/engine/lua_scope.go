@@ -53,6 +53,22 @@ func (s *callScope) parentCtx() context.Context {
 	return context.Background()
 }
 
+// blockCtx is the context a blocking SDK wait selects on (mycelium.sleep,
+// ratelimit.wait). Outside a call it falls back to the VM's context: plugintest
+// runs the test file with a deadline on the LState (no call scope), and a Go
+// block that ignores it keeps the file attached past that deadline — the VM can
+// only abort at the next instruction, which this call never reaches. Background
+// with neither (a bare state), as parentCtx.
+func (s *callScope) blockCtx(L *lua.LState) context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	if ctx := L.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 type profileUseKey struct{}
 
 // WithProfileUse returns a ctx for one plugin call and the flag that call

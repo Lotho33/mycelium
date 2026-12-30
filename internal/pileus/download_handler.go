@@ -3,11 +3,14 @@ package pileus
 import (
 	"context"
 	"errors"
+	"net/url"
+	"path"
 	"strings"
 
 	gen "github.com/Lotho33/stipes-sdk/sdk/gen"
 
 	"mycelium/internal/downloads"
+	"mycelium/internal/engine"
 	"mycelium/internal/managers"
 
 	"google.golang.org/grpc/codes"
@@ -41,6 +44,13 @@ func DownloadResolver(ctx context.Context, pluginID, streamID, owner string) (do
 	headers = canonicalHeaderKeys(headers)
 	lower := strings.ToLower(rawURL)
 	isHLS := strings.Contains(lower, ".m3u8") || strings.Contains(lower, "/playlist/")
+	if u, uerr := url.Parse(lower); uerr == nil && engine.LuaPlugins.IsAudio(pluginID) {
+		// Podcast hosts have "/playlist/" in the path of plain files too.
+		switch path.Ext(u.Path) {
+		case ".mp3", ".m4a", ".mp4", ".aac", ".ogg", ".opus", ".flac", ".wav", ".webm":
+			isHLS = false
+		}
+	}
 	src := downloads.Source{IsHLS: isHLS, IsLive: isLive, Extra: extra}
 	if skipProxy(pluginID, rs) {
 		src.URL, src.Headers, src.Direct = rawURL, headers, true
@@ -254,7 +264,7 @@ func downloadInfoProto(in *downloads.Info, base string) *gen.DownloadInfo {
 		Progress:         in.Progress, EstimatedBytes: in.EstimatedBytes, FileBytes: in.FileBytes,
 		QualityLabel: in.QualityLabel, AudioLanguages: in.AudioLangs, SubtitleLanguages: in.SubLangs,
 		CreatedAt: in.CreatedAt, ScheduledFor: in.ScheduledFor, CompletedAt: in.CompletedAt,
-		ExpiresAt: in.ExpiresAt, DurationSec: in.DurationSec, Container: "mkv",
+		ExpiresAt: in.ExpiresAt, DurationSec: in.DurationSec, Container: in.Container,
 		UpgradePending: in.UpgradePending, Shared: in.Shared, Fetched: in.Fetched,
 	}
 	if in.FilePath != "" {

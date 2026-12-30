@@ -105,6 +105,8 @@ func streamLogSSE(w http.ResponseWriter, r *http.Request, snapshot func() ([]str
 		select {
 		case <-r.Context().Done():
 			return
+		case <-eventStreamsClosed:
+			return
 		case <-ticker.C:
 			// A logged-out or expired session stops receiving lines.
 			if tick%20 == 0 && (cookie == nil || !isValidAdminSession(cookie.Value)) {

@@ -682,6 +682,14 @@ func DeleteDevice(deviceID string) error {
 		if _, err := managers.DB.Exec(`DELETE FROM watch_history WHERE client_id=?`, deviceID); err != nil {
 			return err
 		}
+		// And the lists keyed on that same device_id: the id is never reused, so
+		// left behind they could never be reached or removed again.
+		if err := managers.DB.DeleteMyListForOwner(deviceID); err != nil {
+			return err
+		}
+		if err := deletePlaylistsForOwner(deviceID); err != nil {
+			return err
+		}
 	}
 	return err
 }

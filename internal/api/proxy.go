@@ -1083,7 +1083,10 @@ func ProxySegment(w http.ResponseWriter, r *http.Request) {
 
 // nonVideoSegmentType recognises the non-video segments a media playlist can
 // point at — WebVTT subtitles and AAC/MP3 audio (optionally behind an ID3
-// tag) — returning the Content-Type to relay them with, or "".
+// tag) — and the containers songs come in (WebM, Ogg, FLAC), returning the
+// Content-Type to relay them with, or "". Without the containers a song was
+// held back until all of it was in, then searched for a video signature: one
+// found by chance cut away everything before it.
 func nonVideoSegmentType(b []byte) string {
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")) // UTF-8 BOM
 	switch {
@@ -1091,6 +1094,12 @@ func nonVideoSegmentType(b []byte) string {
 		return "text/vtt"
 	case bytes.HasPrefix(b, []byte("ID3")):
 		return "audio/aac"
+	case bytes.HasPrefix(b, []byte("\x1a\x45\xdf\xa3")):
+		return "audio/webm"
+	case bytes.HasPrefix(b, []byte("OggS")):
+		return "audio/ogg"
+	case bytes.HasPrefix(b, []byte("fLaC")):
+		return "audio/flac"
 	case len(b) >= 2 && b[0] == 0xFF && b[1]&0xF6 == 0xF0:
 		return "audio/aac" // ADTS
 	case len(b) >= 2 && b[0] == 0xFF && b[1]&0xE0 == 0xE0:

@@ -48,15 +48,16 @@ func sign(id string, exp int64, ver string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// signedFilePath is "/downloads/file.mkv?id=…&v=…&exp=…&sig=…". v is the
+// signedFilePath is "/downloads/file.<container>?id=…&v=…&exp=…&sig=…". v is the
 // file version the URL was minted for (fileVersion): an upgraded file gets
 // new links, so a resumed download never mixes two files. The extension is
 // for players that pick a demuxer from the URL (Pileus on Android opened an
-// extension-less link as HLS); /downloads/file still serves older links.
-func signedFilePath(id, ver string, exp time.Time) string {
+// extension-less link as HLS); it isn't signed, and /downloads/file still
+// serves older links.
+func signedFilePath(id, container, ver string, exp time.Time) string {
 	e := exp.Unix()
 	q := url.Values{"id": {id}, "v": {ver}, "exp": {strconv.FormatInt(e, 10)}, "sig": {sign(id, e, ver)}}
-	return "/downloads/file.mkv?" + q.Encode()
+	return "/downloads/file." + container + "?" + q.Encode()
 }
 
 func verifyFileQuery(q url.Values, now time.Time) (id, ver string, ok bool) {
@@ -82,7 +83,7 @@ var unsafeName = regexp.MustCompile(`[^\p{L}\p{N} ._()-]+`)
 // numberingAbsolute is gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE.
 const numberingAbsolute = 2
 
-func downloadFileName(it *item) string {
+func downloadFileName(it *item, container string) string {
 	name := it.Title
 	if it.SeriesTitle != "" {
 		name = it.SeriesTitle
@@ -101,7 +102,7 @@ func downloadFileName(it *item) string {
 	if name == "" {
 		name = "download"
 	}
-	return clampRunes(name, 120) + ".mkv"
+	return clampRunes(name, 120) + "." + container
 }
 
 func pad2(n int32) string {
@@ -111,7 +112,7 @@ func pad2(n int32) string {
 	return strconv.Itoa(int(n))
 }
 
-// ServeFile is GET /downloads/file(.mkv): the finished file, with Range support
+// ServeFile is GET /downloads/file(.<container>): the finished file, with Range support
 // (http.ServeContent), so device download managers can resume and a TV can
 // seek while playing straight from the server.
 func (m *Manager) ServeFile(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +131,7 @@ func (m *Manager) ServeFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "download non disponibile", http.StatusNotFound)
 		return
 	}
-	f, err := os.Open(m.finalPath(b.ID))
+	f, err := os.Open(m.filePath(b))
 	if err != nil {
 		http.Error(w, "file non trovato", http.StatusNotFound)
 		return
@@ -148,8 +149,12 @@ func (m *Manager) ServeFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "il file è stato sostituito da una versione migliore: richiedi di nuovo il link", http.StatusGone)
 		return
 	}
-	name := downloadFileName(it)
-	w.Header().Set("Content-Type", "video/x-matroska")
+	container := containerMKV
+	if b.Raw {
+		container = b.Container
+	}
+	name := downloadFileName(it, container)
+	w.Header().Set("Content-Type", containerTypes[container])
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
 	w.Header().Set("Cache-Control", "private, no-store")
 	http.ServeContent(w, r, name, fi.ModTime(), f)

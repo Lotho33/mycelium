@@ -77,6 +77,11 @@ func (m *DBManager) ImportTables(ctx context.Context, srcPath string, copies []T
 			if err != nil {
 				return nil, err
 			}
+			// The SQLite parser rejects ON CONFLICT on a SELECT without a
+			// WHERE clause, so an unfiltered copy gets an always-true one.
+			if c.Where == "" {
+				src += " WHERE 1=1"
+			}
 			// An upsert that leaves the kept columns out of the update list:
 			// REPLACE would drop them to the column default instead.
 			q = fmt.Sprintf(`INSERT INTO main.%s (%s) SELECT %s %s ON CONFLICT(%s) DO UPDATE SET %s`,

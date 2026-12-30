@@ -89,7 +89,7 @@ func normalizeSegment(body []byte, ct, rawURL string, encrypted bool, unwraps []
 
 	// Audio renditions and subtitles are neither TS nor fMP4.
 	if other := nonVideoSegmentType(body); other != "" {
-		if !strings.HasPrefix(lct, "audio/") && !strings.HasPrefix(lct, "text/vtt") {
+		if !strings.HasPrefix(lct, "audio/") && !strings.HasPrefix(lct, "text/vtt") && lct != "video/webm" {
 			v.ct = other
 		}
 		return v

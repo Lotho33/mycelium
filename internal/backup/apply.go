@@ -189,9 +189,20 @@ func apply(sel Selection) Result {
 	cfg := stagedConfig()
 	keys := map[string]any{}
 	for k, v := range cfg {
+		if k == pluginSourcesKey {
+			continue // one map for every plugin: merged entry by entry below
+		}
 		sec, item := classifyKey(k)
 		if sec != "" && sel.has(sec, item) {
 			keys[k] = v
+		}
+	}
+	if sel.has(SecSettings, pluginSourcesKey) {
+		merged, err := pluginSourcesFor(cfg[pluginSourcesKey], plugins)
+		if err != nil {
+			fail("plugin_sources: %v", err)
+		} else if merged != "" {
+			keys[pluginSourcesKey] = merged
 		}
 	}
 	if len(keys) > 0 {
@@ -238,10 +249,35 @@ func apply(sel Selection) Result {
 
 	// 4. WireGuard files of the VPN exits.
 	if sel.has(SecVPN, itemAll) {
+		// A backup is no more trusted than a dashboard upload: the file goes
+		// through the same sanitisation (managers.SaveWireproxyConf), because
+		// wireproxy also reads the sections a conf may carry ([http], [SNI],
+		// [*Tunnel]…) that open listeners and tunnels of their own, and at boot
+		// ReapplyWireproxyAtBoot only rewrites the configs of profiles without
+		// a port. A file with no wireproxy profile of that name is dropped:
+		// nothing would ever start it anyway.
+		ports := map[string]int{}
+		for _, p := range managers.EgressProfiles() {
+			if p.Kind == "wireproxy" {
+				ports[p.Name] = p.Port
+			}
+		}
 		confs, _ := filepath.Glob(filepath.Join(stagedFiles(), "wireproxy", "*.conf"))
 		for _, c := range confs {
-			if err := copyFile(c, core.AppPath("data", "wireproxy", filepath.Base(c)), 0o600); err != nil {
-				fail("VPN %s: %v", filepath.Base(c), err)
+			base := filepath.Base(c)
+			name := strings.TrimSuffix(base, ".conf")
+			raw, err := os.ReadFile(c)
+			if err != nil {
+				fail("VPN %s: %v", base, err)
+				continue
+			}
+			port, ok := ports[name]
+			if !ok {
+				fail("VPN %s: nessun profilo wireproxy con questo nome, file ignorato", base)
+				continue
+			}
+			if err := managers.SaveWireproxyConf(name, string(raw), port); err != nil {
+				fail("VPN %s: %v", base, err)
 			}
 		}
 		res.Imported[SecVPN] = 1
@@ -260,6 +296,48 @@ func apply(sel Selection) Result {
 		res.Imported[SecPlugins]++
 	}
 	return res
+}
+
+// pluginSourcesKey is the setting holding one JSON map plugin id → source
+// (see internal/api's plugin sources). classifyKey files it under settings,
+// but it is per-plugin data: imported whole it would carry the source of every
+// plugin of the backup, including the ones the admin left out of the plugins
+// section, and the automatic updater installs from a source whatever plugin it
+// finds there.
+const pluginSourcesKey = "plugin_sources"
+
+// pluginSourcesFor narrows the staged plugin_sources map to the entries of the
+// plugins being imported and merges them into the sources this server has, as
+// the JSON string config.json holds. "" when the backup holds none of them:
+// the server keeps its own map.
+func pluginSourcesFor(staged any, plugins []string) (string, error) {
+	stagedMap := map[string]json.RawMessage{}
+	if raw, ok := staged.(string); ok && raw != "" {
+		if err := json.Unmarshal([]byte(raw), &stagedMap); err != nil {
+			return "", err
+		}
+	}
+	merged := map[string]json.RawMessage{}
+	if raw, ok := currentConfig()[pluginSourcesKey].(string); ok && raw != "" {
+		if err := json.Unmarshal([]byte(raw), &merged); err != nil {
+			return "", fmt.Errorf("%s illeggibile: %w", pluginSourcesKey, err)
+		}
+	}
+	n := 0
+	for _, id := range plugins {
+		if v, ok := stagedMap[id]; ok {
+			merged[id] = v
+			n++
+		}
+	}
+	if n == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(merged)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 // dbCopies maps the selection onto table copies. Plugin secrets follow
@@ -301,18 +379,32 @@ func dbCopies(plugins, profiles []string, devices bool) []managers.TableCopy {
 		)
 		if len(profiles) > 0 {
 			w, a := in("profile_id", profiles)
-			out = append(out, managers.TableCopy{Table: "pileus_profile_trust", Where: w + " AND device_id IN " + devs, Args: a})
+			// A revoked device has no trust left here (RevokeDevice drops its
+			// rows): copying the backup's back would make it trusted for a
+			// PIN-protected profile again, and UnrevokeDevice would let it in
+			// without the PIN. The device copy above runs first, so a device
+			// the backup revokes is already revoked here and gets excluded too.
+			out = append(out, managers.TableCopy{Table: "pileus_profile_trust",
+				Where: w + " AND device_id IN " + devs + " AND device_id NOT IN (SELECT device_id FROM main.pileus_devices WHERE revoked_at IS NOT NULL)",
+				Args:  a})
 		}
 	}
 	if len(plugins) > 0 {
 		w, a := in("plugin_id", plugins)
-		cond := w + " AND (profile_id NOT IN (SELECT profile_id FROM bk.pileus_profiles)"
-		if len(profiles) > 0 {
-			pw, pa := in("profile_id", profiles)
-			cond += " OR " + pw
-			a = append(a, pa...)
+		cond := w
+		// A backup made before pileus_profiles existed has no such table, and
+		// naming it here would fail the copy and roll back every other one:
+		// with no profile in the backup, every secret of the plugin is one
+		// nobody was chosen for anyway.
+		if stagedHasTable("pileus_profiles") {
+			cond += " AND (profile_id NOT IN (SELECT profile_id FROM bk.pileus_profiles)"
+			if len(profiles) > 0 {
+				pw, pa := in("profile_id", profiles)
+				cond += " OR " + pw
+				a = append(a, pa...)
+			}
+			cond += ")"
 		}
-		cond += ")"
 		out = append(out, managers.TableCopy{Table: "plugin_secrets", Where: cond, Args: a})
 	}
 	return out

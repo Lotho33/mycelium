@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// resetStoreState restores the package state after a test that replaced
-// storePath() or left entries behind.
-func resetStoreState(t *testing.T, orig func() string) {
+// resetStoreState restores the package state after a test that left
+// entries behind.
+func resetStoreState(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
 		mu.Lock()
@@ -18,7 +18,6 @@ func resetStoreState(t *testing.T, orig func() string) {
 		pending = map[string]bool{}
 		dirty = false
 		mu.Unlock()
-		storePath = orig
 	})
 }
 
@@ -40,14 +39,13 @@ func TestFixSaveDoesNotUndoForget(t *testing.T) {
 	// Forget() calls storePath() too, so the wipe must fire only once (a
 	// sync.Once would deadlock: it holds its mutex while f runs).
 	var wiped atomic.Bool
-	origStorePath := storePath
-	storePath = func() string {
+	setHook(t, &storePath, func() string {
 		if !wiped.Swap(true) {
 			Forget()
 		}
 		return path
-	}
-	resetStoreState(t, origStorePath)
+	})
+	resetStoreState(t)
 
 	mu.Lock()
 	entries = map[string]*entry{u: {Meta: Meta{W: 320, H: 90, Halo: "light"}, At: 1798190768}}
@@ -70,9 +68,8 @@ func TestFixForgetRemovesTmpFile(t *testing.T) {
 	start()
 
 	path := filepath.Join(t.TempDir(), "logo_meta.json")
-	origStorePath := storePath
-	storePath = func() string { return path }
-	resetStoreState(t, origStorePath)
+	setHook(t, &storePath, func() string { return path })
+	resetStoreState(t)
 
 	files := []string{path, path + ".tmp"}
 	for _, f := range files {

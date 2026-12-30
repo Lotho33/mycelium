@@ -36,8 +36,9 @@ func setupAuthTestDB(t *testing.T) {
 		t.Fatalf("open test db: %v", err)
 	}
 	db.SetMaxOpenConns(1)
-	// watch_history: DeleteDevice deletes the device's own progress rows.
-	if _, err := db.Exec(testDeviceSchema + newEpWatchHistory); err != nil {
+	// watch_history, "La mia lista" and the playlists: DeleteDevice deletes the
+	// rows a profile-less client saved under its own device_id.
+	if _, err := db.Exec(testDeviceSchema + newEpWatchHistory + managers.MyListSchema + managers.PlaylistsSchema); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	prev := managers.DB

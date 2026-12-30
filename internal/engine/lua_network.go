@@ -145,7 +145,14 @@ func (opts SDKOpts) doSDKHTTP(scope *callScope, r sdkRequest, maxBody int64) sdk
 	if resp.ContentLength > 0 && resp.ContentLength <= maxBody {
 		sb.Grow(int(resp.ContentLength))
 	}
-	n, err := io.Copy(&sb, io.LimitReader(resp.Body, maxBody+1))
+	// io.Copy would size its staging buffer on the LimitReader cap (32 MiB, or
+	// 8 MiB for get_many) because the LimitReader hides the body's WriterTo and
+	// a strings.Builder has no ReadFrom: a fixed 32 KB of garbage per response,
+	// on top of the 1-2 KB of JSON plugins actually fetch. A small staging
+	// buffer keeps the single-allocation builder and costs nothing on big
+	// bodies, which are bounded by the network, not by the copy.
+	const stageBufSize = 4 << 10
+	n, err := io.CopyBuffer(&sb, io.LimitReader(resp.Body, maxBody+1), make([]byte, stageBufSize))
 	out := sdkResponse{status: resp.StatusCode, headers: resp.Header}
 	switch {
 	case err != nil:

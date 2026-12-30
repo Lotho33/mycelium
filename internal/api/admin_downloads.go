@@ -16,9 +16,11 @@ func RegisterDownloadRoutes(mux *http.ServeMux) {
 		}
 		downloads.M.ServeFile(w, r)
 	}
-	// .mkv: what signed links use now; the bare path serves links minted
-	// before.
-	mux.HandleFunc("GET /downloads/file.mkv", serveFile)
+	// With the file's extension: what signed links use now; the bare path
+	// serves links minted before.
+	for _, c := range downloads.Containers() {
+		mux.HandleFunc("GET /downloads/file."+c, serveFile)
+	}
 	mux.HandleFunc("GET /downloads/file", serveFile)
 	auth := adminAuthMiddleware
 	mux.HandleFunc("GET /admin/downloads", auth(listDownloadsAdmin))

@@ -17,8 +17,8 @@ import (
 
 var logoMetaName = (&gen.LogoMeta{}).ProtoReflect().Descriptor().FullName()
 
-func toProto(m logometa.Meta) *gen.LogoMeta {
-	return &gen.LogoMeta{
+func toProto(m logometa.Meta, b *logometa.Backdrop) *gen.LogoMeta {
+	out := &gen.LogoMeta{
 		Width:      int32(m.W),
 		Height:     int32(m.H),
 		LumLow:     m.Low,
@@ -30,6 +30,55 @@ func toProto(m logometa.Meta) *gen.LogoMeta {
 		Color:      m.Color,
 		Halo:       m.Halo,
 	}
+	if m.Edges != nil {
+		for _, e := range m.Edges {
+			out.Edges = append(out.Edges, &gen.LogoEdge{
+				LumLow: e.Low, LumMid: e.Mid, LumHigh: e.High, Share: e.Share, Outline: e.Outline,
+			})
+		}
+	}
+	if b != nil {
+		out.BackdropMean, out.BackdropHigh = b.Mean[:], b.High[:]
+	}
+	return out
+}
+
+// backdropURL is the picture a TV home draws behind m's logo, chosen as the
+// clients do (HomeHeroBackground, Vega's heroBackground): the plugin's fanart,
+// the catalog's background, else the poster.
+func backdropURL(m protoreflect.Message) string {
+	fields := m.Descriptor().Fields()
+	str := func(name protoreflect.Name) string {
+		if fd := fields.ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind {
+			return m.Get(fd).String()
+		}
+		return ""
+	}
+	if u := str("fanart_url"); u != "" {
+		return u
+	}
+	if fd := fields.ByName("extra"); fd != nil && fd.IsMap() {
+		extra := m.Get(fd).Map()
+		get := func(k string) string {
+			if v := extra.Get(protoreflect.ValueOfString(k).MapKey()); v.IsValid() {
+				return v.String()
+			}
+			return ""
+		}
+		for _, k := range []string{"fanart_url", "catalog_bg_url"} {
+			if u := get(k); u != "" {
+				return u
+			}
+		}
+		if get("sport_cat") != "" {
+			return ""
+		}
+	}
+	switch str("media_type") {
+	case "music", "podcast":
+		return ""
+	}
+	return str("poster_url")
 }
 
 // logoOut reports whether m holds a logo the core has measured, and with
@@ -54,7 +103,11 @@ func logoOut(m protoreflect.Message, write bool) (bool, func()) {
 	if !write {
 		return true, nil
 	}
+	var backdrop *logometa.Backdrop
+	if logometa.NeedsBackdrop(lm) {
+		backdrop, _ = logometa.LookupBackdrop(backdropURL(m))
+	}
 	return true, func() {
-		m.Set(metaFD, protoreflect.ValueOfMessage(toProto(lm).ProtoReflect()))
+		m.Set(metaFD, protoreflect.ValueOfMessage(toProto(lm, backdrop).ProtoReflect()))
 	}
 }

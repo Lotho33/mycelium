@@ -385,7 +385,7 @@ func TestDownloadErr_Codes(t *testing.T) {
 
 func TestDownloadInfoProto_FileUrlAndContainer(t *testing.T) {
 	in := &downloads.Info{
-		ID: "d1", PluginID: "p", StreamID: "s", FilePath: "/dl/d1.mkv?sig=x",
+		ID: "d1", PluginID: "p", StreamID: "s", FilePath: "/dl/d1.mkv?sig=x", Container: "mkv",
 		Status: downloads.StatusCompleted, Numbering: int32(gen.EpisodeNumbering_EPISODE_NUMBERING_ABSOLUTE),
 	}
 	out := downloadInfoProto(in, "http://srv:8000")

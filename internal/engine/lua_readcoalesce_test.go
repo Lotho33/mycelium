@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -26,7 +27,7 @@ func TestReadCoalescer_ConcurrentIdenticalCallsRunOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			v, err := c.do("k", fn)
+			v, err := c.do(context.Background(), "k", func(context.Context) (json.RawMessage, error) { return fn() })
 			if err != nil {
 				t.Errorf("call %d: %v", i, err)
 			}
@@ -55,7 +56,7 @@ func TestReadCoalescer_SuccessIsCachedThenExpires(t *testing.T) {
 		return json.RawMessage(`[1]`), nil
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := c.do("k", fn); err != nil {
+		if _, err := c.do(context.Background(), "k", func(context.Context) (json.RawMessage, error) { return fn() }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,7 +70,7 @@ func TestReadCoalescer_SuccessIsCachedThenExpires(t *testing.T) {
 	c.cache["k"] = e
 	c.mu.Unlock()
 
-	if _, err := c.do("k", fn); err != nil {
+	if _, err := c.do(context.Background(), "k", func(context.Context) (json.RawMessage, error) { return fn() }); err != nil {
 		t.Fatal(err)
 	}
 	if n := runs.Load(); n != 2 {
@@ -83,7 +84,7 @@ func TestReadCoalescer_ErrorsAndNullAreNotCached(t *testing.T) {
 
 	boom := func() (json.RawMessage, error) { runs.Add(1); return nil, errors.New("boom") }
 	for i := 0; i < 2; i++ {
-		if _, err := c.do("e", boom); err == nil {
+		if _, err := c.do(context.Background(), "e", func(context.Context) (json.RawMessage, error) { return boom() }); err == nil {
 			t.Fatal("want error")
 		}
 	}
@@ -94,7 +95,7 @@ func TestReadCoalescer_ErrorsAndNullAreNotCached(t *testing.T) {
 	runs.Store(0)
 	null := func() (json.RawMessage, error) { runs.Add(1); return json.RawMessage("null"), nil }
 	for i := 0; i < 2; i++ {
-		if _, err := c.do("n", null); err != nil {
+		if _, err := c.do(context.Background(), "n", func(context.Context) (json.RawMessage, error) { return null() }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,13 +106,13 @@ func TestReadCoalescer_ErrorsAndNullAreNotCached(t *testing.T) {
 
 func TestReadCoalescer_PanicDoesNotWedgeTheKey(t *testing.T) {
 	var c readCoalescer
-	if _, err := c.do("p", func() (json.RawMessage, error) { panic("x") }); err == nil {
+	if _, err := c.do(context.Background(), "p", func(context.Context) (json.RawMessage, error) { panic("x") }); err == nil {
 		t.Fatal("want the panic reported as an error")
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		v, err := c.do("p", func() (json.RawMessage, error) { return json.RawMessage(`1`), nil })
+		v, err := c.do(context.Background(), "p", func(context.Context) (json.RawMessage, error) { return json.RawMessage(`1`), nil })
 		if err != nil || string(v) != "1" {
 			t.Errorf("after a panic: %q, %v", v, err)
 		}
@@ -126,9 +127,9 @@ func TestReadCoalescer_PanicDoesNotWedgeTheKey(t *testing.T) {
 func TestReadCoalescer_ReturnsIndependentCopies(t *testing.T) {
 	var c readCoalescer
 	fn := func() (json.RawMessage, error) { return json.RawMessage(`"abc"`), nil }
-	a, _ := c.do("k", fn)
+	a, _ := c.do(context.Background(), "k", func(context.Context) (json.RawMessage, error) { return fn() })
 	a[1] = 'X' // a caller scribbling on its copy...
-	b, _ := c.do("k", fn)
+	b, _ := c.do(context.Background(), "k", func(context.Context) (json.RawMessage, error) { return fn() })
 	if string(b) != `"abc"` {
 		t.Fatalf("cached value was corrupted through a caller's copy: %q", b)
 	}

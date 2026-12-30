@@ -13,14 +13,12 @@ import (
 // the package state afterwards.
 func withStorePath(t *testing.T, path func() string) {
 	t.Helper()
-	old := storePath
-	storePath = path
+	setHook(t, &storePath, path)
 	t.Cleanup(func() {
 		mu.Lock()
 		entries = map[string]*entry{}
 		dirty = false
 		mu.Unlock()
-		storePath = old
 	})
 }
 

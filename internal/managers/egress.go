@@ -126,6 +126,11 @@ func UpsertEgressProfile(p EgressProfile) error {
 			if list[i].Kind == "wireproxy" {
 				return fmt.Errorf("%q è un'uscita WireGuard: si aggiorna ricaricando il file .conf", p.Name)
 			}
+			// Replacing an exit must not flip its off switch back on: editing
+			// where it points keeps it as the operator left it, and turning it
+			// on and off stays SetEgressEnabled's job (which also moves the
+			// wireproxy subprocess along with the flag).
+			p.Enabled = list[i].Enabled
 			list[i] = p
 			return saveEgressLocked(list)
 		}
@@ -261,12 +266,23 @@ func UpsertWireproxyEgress(name, rawConf string) error {
 		egressMu.Unlock()
 		return err
 	}
+	// Re-uploading over an exit the operator disabled keeps it disabled: the
+	// new config is saved but the tunnel stays down, and enabling it goes
+	// through SetEgressEnabled. A name that is not in the registry yet is
+	// created enabled.
+	enabled := true
+	for _, e := range list {
+		if e.Name == name {
+			enabled = e.Enabled
+			break
+		}
+	}
 	p := EgressProfile{
 		Name:     name,
 		Kind:     "wireproxy",
 		Port:     port,
 		ProxyURL: fmt.Sprintf("socks5://127.0.0.1:%d", port),
-		Enabled:  true,
+		Enabled:  enabled,
 	}
 	egressMu.Unlock()
 	// Bring the tunnel up before persisting the flag, like SetEgressEnabled does:

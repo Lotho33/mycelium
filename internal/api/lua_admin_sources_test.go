@@ -93,6 +93,9 @@ func newFakeRelease(t *testing.T) *fakeRelease {
 	orig := checkSourceURL
 	checkSourceURL = func(context.Context, string) error { return nil }
 	t.Cleanup(func() { checkSourceURL = orig })
+	origDial := sourceDial
+	sourceDial = nil // the fake server is on loopback: no guard on the dialer
+	t.Cleanup(func() { sourceDial = origDial })
 	return f
 }
 

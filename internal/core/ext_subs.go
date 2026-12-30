@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -138,7 +139,9 @@ func PutInlineSubtitle(data []byte) (string, bool) {
 	return InlineSubtitleScheme + id, true
 }
 
-// InlineSubtitle returns the bytes behind an inline subtitle URL.
+// InlineSubtitle returns the bytes behind an inline subtitle URL. The copy is
+// the store's: every caller owns its own buffer, so normalizing it in place
+// cannot corrupt the track the other devices and sessions read.
 func InlineSubtitle(u string) ([]byte, bool) {
 	id, ok := strings.CutPrefix(u, InlineSubtitleScheme)
 	if !ok {
@@ -151,5 +154,5 @@ func InlineSubtitle(u string) ([]byte, bool) {
 		return nil, false
 	}
 	e.at = time.Now()
-	return e.data, true
+	return bytes.Clone(e.data), true
 }

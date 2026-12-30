@@ -174,6 +174,12 @@ func (m *Manager) Logout(ctx context.Context) error {
 	// directory (see StateHostTailscale), so wiping it would delete a node
 	// that is still using it — its identity and address would be lost.
 	if lc == nil && m.cfg.Dir != "" {
+		// A detection is cached for externalTTL: one taken before the
+		// machine's tailscaled came up still says there is none, and the
+		// dir would be wiped under a running node. Read the interfaces now.
+		ext.Lock()
+		ext.at = time.Time{}
+		ext.Unlock()
 		if ifc := hostTailscale(); ifc != "" {
 			return fmt.Errorf("un Tailscale è già attivo su questa macchina (%s): %s non è lo stato di mycelium, non cancellato", ifc, m.cfg.Dir)
 		}
@@ -554,8 +560,11 @@ func snapshot(st *ipnstate.Status, prev Status) Status {
 	}
 	if s.State == StateRunning {
 		s.CertDomains = slices.Clone(st.CertDomains)
-		// Still ready only for the same name.
-		if prev.FQDN == s.FQDN {
+		// Still ready only for the same name whose certificate domain is
+		// still assigned to this node: the control server can take it away
+		// (HTTPS off in the console, the domain given to another node), and
+		// certLoop only retried while the flag was false.
+		if prev.FQDN == s.FQDN && slices.Contains(s.CertDomains, s.FQDN) {
 			s.HTTPSReady, s.CertErr = prev.HTTPSReady, prev.CertErr
 		}
 	}

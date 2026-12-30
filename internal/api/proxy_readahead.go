@@ -98,13 +98,29 @@ func readAheadSecs() float64 {
 }
 
 // readAheadRegister remembers a playlist's segments. A playlist registered
-// again (a reload) replaces the entries of its segments.
+// again (a reload) replaces its earlier entry, so the cap counts playlists.
 func readAheadRegister(l *raList) {
 	if len(l.segs) == 0 {
 		return
 	}
 	raMu.Lock()
 	defer raMu.Unlock()
+	// A reload registers the same playlist again: drop the copy it replaces,
+	// moved aside by its first segment, or raMaxLists would fill up with copies
+	// of one rendition and evict the renditions registered before it.
+	first := l.segs[0].url
+	for i, old := range raLists {
+		if old.segs[0].url != first {
+			continue
+		}
+		raLists = append(raLists[:i], raLists[i+1:]...)
+		for _, s := range old.segs {
+			if p, ok := raByURL[s.url]; ok && p.list == old {
+				delete(raByURL, s.url)
+			}
+		}
+		break
+	}
 	raLists = append(raLists, l)
 	for i, s := range l.segs {
 		raByURL[s.url] = raPos{list: l, idx: i}

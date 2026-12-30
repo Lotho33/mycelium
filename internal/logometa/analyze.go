@@ -27,6 +27,7 @@ type Meta struct {
 	Coverage   float32 `json:"cv,omitempty"` // visible pixels / all pixels
 	Color      uint32  `json:"c,omitempty"`  // dominant colour 0xRRGGBB
 	Halo       string  `json:"ha,omitempty"` // "" or "light": for a dark background
+	Edges      *Edges  `json:"ed,omitempty"` // the outer contour; nil in entries measured before it existed
 }
 
 const (
@@ -82,7 +83,12 @@ func Analyze(img image.Image) Meta {
 		sw = max(1, w*sampleWidth/long)
 		sh = max(1, h*sampleWidth/long)
 	}
-	s := image.NewNRGBA(image.Rect(0, 0, sw, sh))
+	// RGBA, not NRGBA: x/image/draw has a typed fast path only for an
+	// *image.RGBA destination, and anything else (NRGBA included) goes through
+	// the generic per-pixel scaler, which allocates around it per pixel read —
+	// ~12,000 objects and 2.5x the time for a 160 px sample. The sample is then
+	// premultiplied, so the pixel loop below reads its channels back straight.
+	s := image.NewRGBA(image.Rect(0, 0, sw, sh))
 	xdraw.ApproxBiLinear.Scale(s, s.Bounds(), img, b, xdraw.Src, nil)
 
 	lums := make([]float64, 0, sw*sh)
@@ -92,10 +98,11 @@ func Analyze(img image.Image) Meta {
 	type bucket struct{ n, r, g, b int }
 	hist := map[uint16]*bucket{}
 	for i := 0; i+3 < len(s.Pix); i += 4 {
-		px := color.NRGBA{s.Pix[i], s.Pix[i+1], s.Pix[i+2], s.Pix[i+3]}
-		if px.A < visibleAlpha {
+		a := s.Pix[i+3]
+		if a < visibleAlpha {
 			continue
 		}
+		px := color.NRGBA{unpremul(s.Pix[i], a), unpremul(s.Pix[i+1], a), unpremul(s.Pix[i+2], a), a}
 		l := luminance(px.R, px.G, px.B)
 		lums = append(lums, l)
 		if l < darkLum {
@@ -135,7 +142,18 @@ func Analyze(img image.Image) Meta {
 	if m.Coverage < opaqueCoverage && (m.Mid < bodyLum || m.DarkShare >= darkShareHalo) {
 		m.Halo = "light"
 	}
+	m.Edges = analyzeEdges(img)
 	return m
+}
+
+// unpremul returns the straight-alpha value of a premultiplied 8-bit channel.
+// a is never 0 here (Analyze skips the pixels below visibleAlpha) and a fully
+// opaque channel needs no work.
+func unpremul(v, a uint8) uint8 {
+	if a == 255 {
+		return v
+	}
+	return uint8((int(v)*255 + int(a)/2) / int(a))
 }
 
 func round3(v float64) float32 { return float32(math.Round(v*1000) / 1000) }

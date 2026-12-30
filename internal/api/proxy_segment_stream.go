@@ -78,7 +78,7 @@ func streamableSegment(head []byte, ct, rawURL string, encrypted bool) (string, 
 		return mt, true
 	}
 	if other := nonVideoSegmentType(head); other != "" {
-		if strings.HasPrefix(lct, "audio/") || strings.HasPrefix(lct, "text/vtt") {
+		if strings.HasPrefix(lct, "audio/") || strings.HasPrefix(lct, "text/vtt") || lct == "video/webm" {
 			return ct, true
 		}
 		return other, true

@@ -35,9 +35,13 @@ func newRateLimiter(requestsPerSecond float64, burst float64) *rateLimiter {
 	return rl
 }
 
-// maxRateBuckets caps a limiter's table: past it, requests from addresses
-// without a bucket are refused until the idle ones are swept.
+// maxRateBuckets caps a limiter's table. Past it the reclaimable buckets are
+// swept and the quietest one is dropped, never refused outright: a refusal would
+// turn the cap into a kill switch for every other address, flood keys included.
 const maxRateBuckets = 20000
+
+// idleBucketTTL is how long a bucket must go untouched to be reclaimable.
+const idleBucketTTL = 10 * time.Minute
 
 // bucketKey is the unit a client is limited by: its IPv4 address, or its
 // IPv6 /64 (one host usually holds a whole /64, so per-address buckets would
@@ -60,7 +64,7 @@ func (rl *rateLimiter) allow(ip string) bool {
 	b, ok := rl.buckets[key]
 	if !ok {
 		if len(rl.buckets) >= maxRateBuckets {
-			return false
+			rl.makeRoomLocked(now)
 		}
 		b = &tokenBucket{tokens: rl.capacity, lastRefil: now}
 		rl.buckets[key] = b
@@ -80,6 +84,29 @@ func (rl *rateLimiter) allow(ip string) bool {
 	return true
 }
 
+// makeRoomLocked frees one slot for a new bucket: it drops every bucket idle for
+// more than idleBucketTTL and, if the table is still full, the one touched
+// longest ago. Caller holds mu.
+func (rl *rateLimiter) makeRoomLocked(now time.Time) {
+	cutoff := now.Add(-idleBucketTTL)
+	for key, b := range rl.buckets {
+		if b.lastRefil.Before(cutoff) {
+			delete(rl.buckets, key)
+		}
+	}
+	if len(rl.buckets) < maxRateBuckets {
+		return
+	}
+	quietest := ""
+	quietestAt := time.Time{}
+	for key, b := range rl.buckets {
+		if quietest == "" || b.lastRefil.Before(quietestAt) {
+			quietest, quietestAt = key, b.lastRefil
+		}
+	}
+	delete(rl.buckets, quietest)
+}
+
 // cleanup drops idle buckets every 5 minutes.
 func (rl *rateLimiter) cleanup() {
 	ticker := time.NewTicker(5 * time.Minute)
@@ -91,7 +118,7 @@ func (rl *rateLimiter) cleanup() {
 			defer core.Guard("api/ratelimiter-gc-tick")
 			rl.mu.Lock()
 			defer rl.mu.Unlock()
-			cutoff := time.Now().Add(-10 * time.Minute)
+			cutoff := time.Now().Add(-idleBucketTTL)
 			for ip, b := range rl.buckets {
 				if b.lastRefil.Before(cutoff) {
 					delete(rl.buckets, ip)

@@ -222,6 +222,12 @@ func (m *Manager) runBlob(ctx context.Context, b *blob, upgrade bool) error {
 	if err != nil {
 		return err
 	}
+	if b.Raw != !src.IsHLS {
+		return ErrUnavailable{"La sorgente ora serve questo contenuto in un altro formato: chiedi di nuovo il download"}
+	}
+	if b.Raw {
+		return m.runRaw(ctx, b, src)
+	}
 	sel := b.Sel
 	work, part := m.workDir(b.ID), m.partPath(b.ID)
 	if upgrade {
@@ -258,8 +264,9 @@ func (m *Manager) runBlob(ctx context.Context, b *blob, upgrade bool) error {
 		return err
 	}
 	already := dirSize(work)
-	if need := est + est/10 - already; need > m.AvailableBytes() {
-		return spaceError(need, m.AvailableBytes())
+	free := m.AvailableBytes() // one walk for the refusal, message included
+	if need := est + est/10 - already; need > free {
+		return spaceError(need, free)
 	}
 
 	// ── fetch ──
@@ -678,7 +685,12 @@ func (t *throttledReader) Read(p []byte) (int, error) {
 // waitWhileStreaming holds the job between two segments while someone is
 // watching something (setting on by default), then lets it go on.
 func (m *Manager) waitWhileStreaming(ctx context.Context, blobID string) error {
-	for pauseWhileStreaming() && streamingActive() {
+	return m.hold(ctx, blobID, streamingActive)
+}
+
+// hold is waitWhileStreaming with its own idea of "someone is watching".
+func (m *Manager) hold(ctx context.Context, blobID string, active func() bool) error {
+	for pauseWhileStreaming() && active() {
 		m.setPaused(blobID, true)
 		select {
 		case <-time.After(5 * time.Second):

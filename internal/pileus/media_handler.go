@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -795,13 +796,31 @@ func (h *MediaHandler) ListPlugins(ctx context.Context, _ *gen.PluginListRequest
 	statusMap := engine.LuaPlugins.GetStatusBatch(luaIDs)
 	reachability := engine.LuaPlugins.GetReachabilityBatch(luaIDs)
 
-	// Resolve catalog lists — static from manifest or dynamic via catalog_list entrypoint.
+	// Resolve catalog lists — static from manifest or dynamic via catalog_list
+	// entrypoint. In parallel: a plugin whose catalog_list doesn't answer makes
+	// ResolveCatalogDefs wait catDefsWait, and one after another the home waited
+	// that much per plugin (the client's deadline ran out with the server fine).
+	// The Lua calls already run in their own goroutine, so this only overlaps
+	// the waits: no extra load on the plugins.
 	resolvedCatalogs := make(map[string][]engine.LuaCatalogDef, len(luaMetas))
+	var defsMu sync.Mutex
+	var wg sync.WaitGroup
 	for _, mf := range luaMetas {
-		if engine.LuaPlugins.Has(mf.ID) {
-			resolvedCatalogs[mf.ID] = engine.LuaPlugins.ResolveCatalogDefs(mf.ID)
-			rememberCatalogTTLs(mf.ID, resolvedCatalogs[mf.ID])
+		if !engine.LuaPlugins.Has(mf.ID) {
+			continue
 		}
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			defs := engine.LuaPlugins.ResolveCatalogDefs(id)
+			defsMu.Lock()
+			resolvedCatalogs[id] = defs
+			defsMu.Unlock()
+		}(mf.ID)
+	}
+	wg.Wait()
+	for id, defs := range resolvedCatalogs {
+		rememberCatalogTTLs(id, defs)
 	}
 
 	// isKnownEmpty[key] means the last page-1 fetch returned 0 items.
@@ -841,7 +860,7 @@ func (h *MediaHandler) ListPlugins(ctx context.Context, _ *gen.PluginListRequest
 		}
 		// Offline downloads: opted into by the manifest, and only when the server
 		// can run them.
-		if mf.Download.Enabled && downloads.M != nil && downloads.M.FFmpegAvailable() {
+		if mf.Download.Enabled && downloads.M != nil && downloads.M.CanDownload(mf.ID) {
 			caps = append(caps, "download")
 		}
 

@@ -18,9 +18,7 @@ func TestForgetNotUndoneByInFlightMeasure(t *testing.T) {
 	start()
 
 	path := filepath.Join(t.TempDir(), "logo_meta.json")
-	origStorePath := storePath
-	storePath = func() string { return path }
-	defer func() { storePath = origStorePath }()
+	setHook(t, &storePath, func() string { return path })
 
 	const u = "https://example.com/slow.png"
 	// The file as it was before the wipe.
@@ -31,13 +29,11 @@ func TestForgetNotUndoneByInFlightMeasure(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	origFetch := fetch
-	fetch = func(_ context.Context, _ string) (image.Image, error) {
+	setHook(t, &fetch, func(_ context.Context, _ string) (image.Image, error) {
 		once.Do(func() { close(started) })
 		<-release
 		return logo(black, black, 1), nil
-	}
-	defer func() { fetch = origFetch }()
+	})
 
 	mu.Lock()
 	entries = map[string]*entry{}
@@ -45,7 +41,7 @@ func TestForgetNotUndoneByInFlightMeasure(t *testing.T) {
 	dirty = false
 	mu.Unlock()
 
-	enqueue(u)
+	enqueue(u, queue)
 	<-started // the fetch is in flight now
 
 	Forget() // wipe: entries dropped, file removed

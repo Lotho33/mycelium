@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	tls "github.com/refraction-networking/utls"
@@ -84,14 +85,30 @@ func NewPluginHTTPClient(proxyURL string) *http.Client {
 	}
 }
 
-// preservePOSTOnRedirect keeps the method and body across a 3xx: Go's
-// default turns POST into GET on 301/302/303, which breaks API-style POSTs.
-// It also reimplements the 10-redirect cap the default provides.
+// preservePOSTOnRedirect keeps the method and body across a 3xx on the same
+// host: Go's default turns POST into GET on 301/302/303, which breaks
+// API-style POSTs. It also reimplements the 10-redirect cap the default
+// provides.
+//
+// A chain that has left the host of the first request, at any hop, is left to the default instead: the Location is
+// chosen by the upstream, and replaying the body there — net/http forwards the
+// Authorization and Cookie headers with it — would hand the plugin's payload
+// and credentials to whoever answers that host, a destination the SSRF guard
+// never sees (it checks the dial, not the forwarded headers).
 func preservePOSTOnRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after %d redirects", len(via))
 	}
 	orig := via[0]
+	// Every hop, not just the last: on A -> B/one -> B/two the last step stays on
+	// one host, but it is B's, and B chose it. The same goes for a way back to A.
+	for _, hop := range append(via[1:len(via):len(via)], req) {
+		if !strings.EqualFold(hop.URL.Host, orig.URL.Host) {
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			return nil
+		}
+	}
 	switch orig.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch:
 		req.Method = orig.Method

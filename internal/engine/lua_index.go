@@ -120,6 +120,10 @@ type indexBuilder struct {
 	vals   []string
 	keys   map[string][]int32
 	dedupe map[string]int32
+	// listed holds the positions of the keys a repeated record joins again, so
+	// that key is scanned once instead of once per repeat. Only those keys: a
+	// set for every key would cost more than the positions themselves.
+	listed map[string]map[int32]struct{}
 	bytes  int64
 	done   bool
 }
@@ -139,12 +143,21 @@ func (b *indexBuilder) add(val string, keys []string) error {
 	if b.done {
 		return fmt.Errorf("index builder already published")
 	}
-	pos, ok := b.dedupe[val]
-	if !ok {
+	pos, known := b.dedupe[val]
+	fresh := !known
+	if fresh {
 		if len(b.vals) >= maxIndexRecords {
 			return fmt.Errorf("index: too many records (max %d)", maxIndexRecords)
 		}
 		pos = int32(len(b.vals))
+	}
+	// The cap is priced before anything is stored: a plugin that guards add()
+	// with pcall keeps adding after a refusal, and a refusal that already
+	// appended would let the index grow past the cap with nothing to stop it.
+	if err := b.roomFor(val, keys, pos, fresh); err != nil {
+		return err
+	}
+	if fresh {
 		b.vals = append(b.vals, val)
 		b.dedupe[val] = pos
 		b.bytes += int64(len(val)) + ixValCost
@@ -155,14 +168,60 @@ func (b *indexBuilder) add(val string, keys []string) error {
 			b.bytes += int64(len(k)) + ixKeyCost
 		} else if cur[len(cur)-1] == pos {
 			continue // same record twice under one key
+		} else if !fresh && b.alreadyListed(k, cur, pos) {
+			// same record twice under one key, not in a row: a builder that
+			// merges two overlapping sources hits this
+			continue
 		}
 		b.keys[k] = append(cur, pos)
+		if set := b.listed[k]; set != nil {
+			set[pos] = struct{}{} // a record first seen after the set was built
+		}
 		b.bytes += ixPosCost
 	}
-	if b.bytes > maxIndexBytes {
+	return nil
+}
+
+// roomFor reports whether adding val under keys would take the builder past
+// maxIndexBytes, pricing the worst case so a refusal is never needless: a
+// repeat of an already stored record is charged a position for every key,
+// including the ones alreadyListed will reject. Nothing is mutated here — the
+// caller refuses before storing, and alreadyListed must stay untouched, since
+// a position it remembers for a record that was never appended would hide a
+// later legitimate add under that key.
+func (b *indexBuilder) roomFor(val string, keys []string, pos int32, fresh bool) error {
+	cost := int64(0)
+	if fresh {
+		cost += int64(len(val)) + ixValCost
+	}
+	for _, k := range keys {
+		cur, seen := b.keys[k]
+		if !seen {
+			cost += int64(len(k)) + ixKeyCost + ixPosCost
+		} else if fresh || cur[len(cur)-1] != pos {
+			cost += ixPosCost
+		}
+	}
+	if b.bytes+cost > maxIndexBytes {
 		return fmt.Errorf("index: too large (max %d MiB)", maxIndexBytes>>20)
 	}
 	return nil
+}
+
+// alreadyListed reports whether pos is already under key k, remembering it:
+// the first repeat builds the set for that key, the later ones are lookups.
+func (b *indexBuilder) alreadyListed(k string, cur []int32, pos int32) bool {
+	set, ok := b.listed[k]
+	if !ok {
+		set = make(map[int32]struct{}, len(cur))
+		for _, p := range cur {
+			set[p] = struct{}{}
+		}
+		b.listed[k] = set
+	}
+	_, dup := set[pos]
+	set[pos] = struct{}{}
+	return dup
 }
 
 // indexKey is a lookup key from a Lua string or number (numbers as tostring
@@ -242,7 +301,7 @@ func buildIndexModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 			return 2
 		}
 		b.done = true
-		b.vals, b.keys, b.dedupe = nil, nil, nil
+		b.vals, b.keys, b.dedupe, b.listed = nil, nil, nil, nil
 		L.Push(lua.LNumber(len(ix.vals)))
 		L.Push(lua.LNil)
 		return 2
@@ -251,7 +310,7 @@ func buildIndexModule(L *lua.LState, opts SDKOpts) *lua.LTable {
 	// mycelium.index.builder() → builder
 	t.RawSetString("builder", L.NewFunction(func(L *lua.LState) int {
 		ud := L.NewUserData()
-		ud.Value = &indexBuilder{keys: map[string][]int32{}, dedupe: map[string]int32{}}
+		ud.Value = &indexBuilder{keys: map[string][]int32{}, dedupe: map[string]int32{}, listed: map[string]map[int32]struct{}{}}
 		L.SetMetatable(ud, L.GetTypeMetatable(luaIndexBuilderType))
 		L.Push(ud)
 		return 1

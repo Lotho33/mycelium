@@ -267,7 +267,9 @@ func reResolveShared(sidRaw string, v pileus.Viewer) (string, map[string]string,
 	now := time.Now()
 	for k, e := range reResolveCache {
 		if e.mu.TryLock() {
-			stale := now.Sub(e.at) > 10*reResolveCooldown
+			// An entry another caller is still resolving has no at yet: it is not
+			// an old one, and dropping it would split that resolve in two.
+			stale := !e.at.IsZero() && now.Sub(e.at) > 10*reResolveCooldown
 			e.mu.Unlock()
 			if stale {
 				delete(reResolveCache, k)

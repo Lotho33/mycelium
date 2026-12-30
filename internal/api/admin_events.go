@@ -51,6 +51,19 @@ var adminEvents = &adminEventHub{
 	poke:   make(chan struct{}, 1),
 }
 
+// eventStreamsClosed ends every SSE response once closed (CloseEventStreams).
+var (
+	eventStreamsClosed    = make(chan struct{})
+	closeEventStreamsOnce sync.Once
+)
+
+// CloseEventStreams ends the dashboard's open event streams, and any opened
+// from now on, at shutdown: they last as long as the page is open, and
+// http.Server.Shutdown would wait for them.
+func CloseEventStreams() {
+	closeEventStreamsOnce.Do(func() { close(eventStreamsClosed) })
+}
+
 // subscribe registers a dashboard and starts the watcher if it isn't running.
 func (h *adminEventHub) subscribe() chan string {
 	ch := make(chan string, 16)
@@ -172,6 +185,8 @@ func getAdminEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-eventStreamsClosed:
 			return
 		case topic := <-ch:
 			b, _ := json.Marshal(map[string]string{"topic": topic})

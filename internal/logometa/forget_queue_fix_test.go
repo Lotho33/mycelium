@@ -18,9 +18,7 @@ func TestFixForgetInvalidatesQueuedURLs(t *testing.T) {
 	start()
 
 	path := filepath.Join(t.TempDir(), "logo_meta.json")
-	origStorePath := storePath
-	storePath = func() string { return path }
-	defer func() { storePath = origStorePath }()
+	setHook(t, &storePath, func() string { return path })
 
 	mu.Lock()
 	entries = map[string]*entry{}
@@ -29,8 +27,7 @@ func TestFixForgetInvalidatesQueuedURLs(t *testing.T) {
 	mu.Unlock()
 
 	const (
-		blockerA = "https://example.com/busy-a.png"
-		blockerB = "https://example.com/busy-b.png"
+		blocker  = "https://example.com/busy.png"
 		target   = "https://example.com/queued-before-wipe.png"
 		sentinel = "https://example.com/after-wipe.png"
 	)
@@ -44,24 +41,21 @@ func TestFixForgetInvalidatesQueuedURLs(t *testing.T) {
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
 
-	origFetch := fetch
-	fetch = func(_ context.Context, u string) (image.Image, error) {
+	setHook(t, &fetch, func(_ context.Context, u string) (image.Image, error) {
 		fmu.Lock()
 		fetched = append(fetched, u)
 		fmu.Unlock()
-		if u == blockerA || u == blockerB {
-			<-release // both workers stay busy until the test lets them go
+		if u == blocker {
+			<-release // the worker stays busy until the test lets them go
 		}
 		return logo(black, black, 1), nil
-	}
-	defer func() { fetch = origFetch }()
+	})
 
-	Lookup(blockerA)
-	Lookup(blockerB)
-	waitFor(t, func() bool { // the two workers are inside fetch() now
+	Lookup(blocker)
+	waitFor(t, func() bool { // the worker is inside fetch() now
 		fmu.Lock()
 		defer fmu.Unlock()
-		return len(fetched) == 2
+		return len(fetched) == 1
 	})
 
 	Lookup(target) // nothing to measure it with: it only waits in the queue

@@ -84,6 +84,10 @@ func startFakeGitHubReleaseAsset(t *testing.T, repoSlug, tag, assetName string, 
 	srv := httptest.NewServer(mux)
 	assetURL = srv.URL + "/download/asset"
 	t.Cleanup(srv.Close)
+	// The fake server is on loopback: no guard on the download's dialer.
+	origDial := webAssetDial
+	webAssetDial = nil
+	t.Cleanup(func() { webAssetDial = origDial })
 	t.Cleanup(core.SetGitHubAPIBaseForTest(srv.URL))
 }
 
@@ -444,6 +448,10 @@ func startFakeGitHubReleaseWithSums(t *testing.T, repoSlug, tag, assetName strin
 	srv := httptest.NewServer(mux)
 	base = srv.URL
 	t.Cleanup(srv.Close)
+	// The fake server is on loopback: no guard on the download's dialer.
+	origDial := webAssetDial
+	webAssetDial = nil
+	t.Cleanup(func() { webAssetDial = origDial })
 	t.Cleanup(core.SetGitHubAPIBaseForTest(srv.URL))
 }
 

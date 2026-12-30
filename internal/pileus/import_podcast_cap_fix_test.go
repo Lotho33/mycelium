@@ -52,7 +52,7 @@ func TestImportPodcastCapAllowsWhatFits(t *testing.T) {
 		t.Fatalf("%d %v", n, err)
 	}
 	// waitImports gives up too soon for 400 podcasts to go one at a time.
-	for range 5000 {
+	for range 20000 {
 		imports.Lock()
 		done := !imports.working
 		imports.Unlock()

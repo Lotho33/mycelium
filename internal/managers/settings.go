@@ -100,13 +100,23 @@ func (s *SettingsManager) Load() {
 // an empty object and is reloaded. Env vars and Docker secrets still apply;
 // master_admin_hash is gone, so the next request goes to /setup.
 func (s *SettingsManager) ResetAll() error {
+	// The wipe must hold s.mu like SaveInternal does for its whole
+	// read-modify-write: unlocked, a concurrent save reads the pre-reset file,
+	// the wipe lands under it, and the save writes those old settings back —
+	// resurrecting them (admin hash included) after a "successful" reset. The
+	// two also share configFile()+".tmp". Load takes the lock itself, so it
+	// goes after the Unlock.
+	s.mu.Lock()
 	os.MkdirAll(filepath.Dir(configFile()), 0755)
 	tmpPath := configFile() + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte("{}"), 0600); err != nil {
-		return err
+	err := os.WriteFile(tmpPath, []byte("{}"), 0600)
+	if err == nil {
+		if err = os.Rename(tmpPath, configFile()); err != nil {
+			os.Remove(tmpPath)
+		}
 	}
-	if err := os.Rename(tmpPath, configFile()); err != nil {
-		os.Remove(tmpPath)
+	s.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	s.Load()

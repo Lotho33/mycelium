@@ -85,6 +85,10 @@ type remoteHub struct {
 	// commands from 1 again would make pending() drop them as already handled
 	// by a TV that kept its cursor.
 	seqs map[string]int64
+	// forgotten counts the Forget calls per device, like seqs it outlives the
+	// target: a long poll that started before one must not recreate what it
+	// dropped, or the wake Forget sends is what resurrects the device.
+	forgotten map[string]int64
 }
 
 // RemoteHub is the process-wide hub.
@@ -92,10 +96,11 @@ var RemoteHub = newRemoteHub(time.Now)
 
 func newRemoteHub(now func() time.Time) *remoteHub {
 	return &remoteHub{
-		now:     now,
-		targets: make(map[string]*remoteTarget),
-		senders: make(map[string]*remoteSender),
-		seqs:    make(map[string]int64),
+		now:       now,
+		targets:   make(map[string]*remoteTarget),
+		senders:   make(map[string]*remoteSender),
+		seqs:      make(map[string]int64),
+		forgotten: make(map[string]int64),
 	}
 }
 
@@ -199,8 +204,18 @@ func (h *remoteHub) Poll(ctx context.Context, deviceID, profileID, platform stri
 	h.startGC()
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
+	h.mu.Lock()
+	epoch := h.forgotten[deviceID]
+	h.mu.Unlock()
 	for {
 		h.mu.Lock()
+		if h.forgotten[deviceID] != epoch {
+			// Forgotten (revoked, unpaired) while this poll was in flight: the
+			// device is gone, so the poll must not bring it back.
+			seq := h.seqs[deviceID]
+			h.mu.Unlock()
+			return nil, seq
+		}
 		t := h.target(deviceID)
 		t.lastSeen = h.now()
 		t.platform = platform
@@ -227,9 +242,18 @@ func (h *remoteHub) Poll(ctx context.Context, deviceID, profileID, platform stri
 }
 
 // Report records a TV's state outside a poll (a change worth sending now).
+// It registers a TV that is not there yet, but never one Forget dropped: a
+// ReportRemoteState authenticated a moment before the revocation (its
+// deviceActive entry was still fresh) would put the device back online, which
+// is exactly what Poll's epoch check keeps from happening. Report is a single
+// critical section, so the epoch it could read is already this one: a Forget
+// record on a device with no target is the whole of the check.
 func (h *remoteHub) Report(deviceID, profileID string, st *gen.RemotePlayerState) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.targets[deviceID] == nil && h.forgotten[deviceID] != 0 {
+		return
+	}
 	t := h.target(deviceID)
 	t.lastSeen = h.now()
 	h.setProfile(t, profileID)
@@ -402,7 +426,8 @@ func (h *remoteHub) Watch(ctx context.Context, caller, callerProfile, target str
 	}
 }
 
-// Forget drops a device (unpaired or revoked).
+// Forget drops a device (unpaired or revoked): a long poll in flight ends on
+// it instead of registering it again.
 func (h *remoteHub) Forget(deviceID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -410,6 +435,7 @@ func (h *remoteHub) Forget(deviceID string) {
 		t.notify()
 		delete(h.targets, deviceID)
 	}
+	h.forgotten[deviceID]++
 	delete(h.senders, deviceID)
 	for _, t := range h.targets {
 		delete(t.grants, deviceID)

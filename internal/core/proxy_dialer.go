@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -140,16 +141,37 @@ func CheckEgressURL(ctx context.Context, rawURL string, proxied bool) error {
 	if err != nil || u.Hostname() == "" {
 		return fmt.Errorf("proxy: invalid URL %q", rawURL)
 	}
+	if err := checkURLScheme(u); err != nil {
+		return err
+	}
 	return checkProxiedHost(u.Hostname())
 }
 
 // checkProxiedHost is guardProxiedTarget's test (see there).
 func checkProxiedHost(host string) error {
-	if ip := net.ParseIP(host); ip != nil {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		// net.ParseIP rejects a zone ID, so "::ffff:127.0.0.1%lo" would fall
+		// through to the name checks below; netip parses it and names the
+		// address the zone sits on.
+		if a, aerr := netip.ParseAddr(host); aerr == nil {
+			ip = net.IP(a.AsSlice())
+		}
+	}
+	if ip != nil {
+		// A NAT64 address encodes its target as IPv4, which is what the checks
+		// below judge: 64:ff9b::c0a8:0001 is the RFC1918 192.168.0.1.
+		if emb := nat64EmbeddedIP(ip); emb != nil {
+			ip = emb
+		}
 		if BlockedProxyIP(ip) || ip.IsPrivate() || cgnatNet.Contains(ip) {
 			return fmt.Errorf("proxy: refusing to reach non-public address %s through an egress", ip)
 		}
 		return nil
+	}
+	if strings.ContainsAny(host, "%:") {
+		// Neither an address nor a name: a proxy may still read it as one.
+		return fmt.Errorf("proxy: refusing to reach %q through an egress", host)
 	}
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	if h == "" || !strings.Contains(h, ".") || NumericHostLike(h) {
@@ -234,6 +256,14 @@ func httpConnectDial(ctx context.Context, d *net.Dialer, proxyURL *url.URL, addr
 		return nil, fmt.Errorf("proxy CONNECT %s: %s", addr, resp.Status)
 	}
 
+	// Unregister the cancellation callback before clearing the deadline: the
+	// tunnel outlives the handshake, so a callback firing after that would
+	// hand the caller a live connection already past its deadline. If it has
+	// fired, the connection is dropped instead.
+	if !stop() {
+		conn.Close()
+		return nil, ctx.Err()
+	}
 	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
 }

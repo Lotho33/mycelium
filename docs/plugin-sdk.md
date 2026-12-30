@@ -75,7 +75,9 @@ playlist:
 
 # --- offline downloads (optional, off when absent) ---
 download:
-  enabled: true                 # offer "download" for this plugin's HLS VOD streams
+  enabled: true                 # offer "download" for this plugin's HLS VOD streams;
+                                 # with the "music" or "podcast" capability, also
+                                 # for streams that are one plain audio file
   preferred_hours: "02:00-07:00" # optional: when the source serves its best quality
                                  # (server local time, may wrap midnight) — offered
                                  # as "download in the recommended window"
@@ -333,6 +335,13 @@ the Pileus client understands:
 next to the download options — e.g. "ora il massimo è 720p, di notte di solito
 1080p". Downloads need nothing else from the plugin: qualities, audio
 languages and subtitles are read from the HLS master playlist by the server.
+
+A source that is not HLS can still be downloaded when it is one progressive
+audio file — a track or a podcast episode. The server reads its first bytes to
+recognise the container, so the plugin only has to return the address in
+`url` with no HLS flags; mp3 (also with an embedded cover), aac, m4a/mp4 and
+webm/matroska are supported, ogg, flac and wav are not. A progressive video
+file is never offered as audio.
 
 ---
 

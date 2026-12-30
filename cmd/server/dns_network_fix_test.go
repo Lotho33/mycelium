@@ -11,23 +11,55 @@ import (
 	"time"
 )
 
-// TestCFResolverDialHonorsNetwork asks the Dial that init() installs in
-// net.DefaultResolver for a TCP dial. The Go resolver retries a truncated UDP
-// answer over TCP (net/dnsclient_unix.go: exchange), so a Dial that hands back
-// a *net.UDPConn for network="tcp" silently disables that retry and the
-// truncated answer is returned as if it were complete.
+// TestCFResolverDialHonorsNetwork asks the Dial init() installs for a TCP and
+// for a UDP dial. The Go resolver retries a truncated UDP answer over TCP
+// (net/dnsclient_unix.go: exchange), so a Dial that hands back a *net.UDPConn
+// for network="tcp" silently disables that retry and the truncated answer is
+// returned as if it were complete.
+//
+// Both dials go to listeners on 127.0.0.1: the check must not need the
+// internet, and a machine without a route to the public resolvers must not
+// turn it into a silent skip.
 func TestCFResolverDialHonorsNetwork(t *testing.T) {
-	r := net.DefaultResolver
-	if r == nil || r.Dial == nil {
+	if r := net.DefaultResolver; r == nil || r.Dial == nil {
 		t.Fatal("net.DefaultResolver has no custom Dial: init() did not install one")
 	}
+
+	tcpL, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { tcpL.Close() })
+	go func() {
+		for {
+			c, err := tcpL.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	udpPC, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("ListenPacket: %v", err)
+	}
+	t.Cleanup(func() { udpPC.Close() })
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			if _, _, err := udpPC.ReadFrom(buf); err != nil {
+				return
+			}
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	conn, err := r.Dial(ctx, "tcp", "1.1.1.1:53")
+	conn, err := newCFResolver([]string{tcpL.Addr().String()}).Dial(ctx, "tcp", tcpL.Addr().String())
 	if err != nil {
-		t.Skipf("public resolvers unreachable from this environment: %v", err)
+		t.Fatalf(`Dial(network="tcp"): %v`, err)
 	}
 	defer conn.Close()
 	if _, isUDP := conn.(*net.UDPConn); isUDP {
@@ -38,9 +70,10 @@ func TestCFResolverDialHonorsNetwork(t *testing.T) {
 	}
 
 	// The UDP path must stay UDP: the fix only maps "udp" to udp4.
-	udpConn, err := r.Dial(ctx, "udp", "1.1.1.1:53")
+	udpAddr := udpPC.LocalAddr().String()
+	udpConn, err := newCFResolver([]string{udpAddr}).Dial(ctx, "udp", udpAddr)
 	if err != nil {
-		t.Skipf("public resolvers unreachable from this environment: %v", err)
+		t.Fatalf(`Dial(network="udp"): %v`, err)
 	}
 	defer udpConn.Close()
 	if _, isUDP := udpConn.(*net.UDPConn); !isUDP {

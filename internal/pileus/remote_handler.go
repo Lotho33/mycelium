@@ -10,6 +10,7 @@ import (
 
 	gen "github.com/Lotho33/stipes-sdk/sdk/gen"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"mycelium/internal/managers"
@@ -73,17 +74,33 @@ func tailnetHostName(host string) bool {
 	return strings.HasSuffix(host, ".ts.net") || (host != "" && !strings.Contains(host, "."))
 }
 
+// behindUntrustedProxy: the gRPC-web bridge saw a reverse proxy whose
+// X-Forwarded-For it doesn't trust (grpcweb.go). peerIP is then the proxy's own
+// address — private on a LAN, so homeIP says "home" whatever sits behind it —
+// and the address the caller claims is the only thing left to judge: the caller
+// wrote it. Fail closed rather than trust it.
+func behindUntrustedProxy(ctx context.Context) bool {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return false
+	}
+	vs := md.Get(strings.ToLower(untrustedCallerHeader))
+	return len(vs) > 0 && vs[0] != ""
+}
+
 // remoteTrusted: the caller may drive a TV — it is on the home network
 // (a private address that reached the server at a local one) or on the
 // owner's tailnet (a Tailscale address that dialed the server's tailnet
 // address: Tailscale authenticated the device, typically the owner's phone,
 // which reaches mycelium only that way). Not through a public domain (a
 // reverse proxy anyone on the internet can reach), even at home behind
-// split DNS: on the safe side.
+// split DNS: on the safe side. Nor behind a proxy the bridge cannot vouch for:
+// there the address is the proxy's and the host is the caller's claim, so
+// neither says anything about who is calling.
 func remoteTrusted(ctx context.Context) bool {
 	peer := net.ParseIP(peerIP(ctx))
 	_, host := clientProxyBase(ctx)
-	if homeIP(peer) && localHostName(host) {
+	if homeIP(peer) && localHostName(host) && !behindUntrustedProxy(ctx) {
 		return true
 	}
 	return tailnetIP(peer) && tailnetHostName(host)

@@ -80,6 +80,15 @@ func GRPCWebHandler() http.Handler {
 	return http.HandlerFunc(serveGRPCWeb)
 }
 
+// untrustedCallerHeader marks a bridged request whose caller the bridge cannot
+// see: a reverse proxy on another host forwarded for it, and its
+// X-Forwarded-For is not trusted (trustedForwarder is loopback-only). X-
+// Forwarded-For then carries the proxy's own address, which reads as "home" to
+// homeIP, and the only other thing remoteTrusted could judge — x-http-host —
+// is the caller's own claim. Set by the bridge only, never taken from the
+// request.
+const untrustedCallerHeader = "X-Caller-Untrusted"
+
 func serveGRPCWeb(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
 
@@ -128,6 +137,10 @@ func serveGRPCWeb(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The mark is the bridge's alone: a client must not be able to set it (the
+	// x-* loop above forwarded whatever it sent) or to clear it.
+	grpcReq.Header.Del(untrustedCallerHeader)
+
 	// Tell the gRPC server the origin the browser used, so proxy URLs are
 	// reachable from that browser with the right scheme. An explicit x-http-*
 	// from the client wins; otherwise derive it from Host / X-Forwarded-*.
@@ -160,6 +173,13 @@ func serveGRPCWeb(w http.ResponseWriter, r *http.Request) {
 			if from, ok := forwardedClientIP(r.Header.Values("X-Forwarded-For")); ok {
 				host = from
 			}
+		} else if len(r.Header.Values("X-Forwarded-For")) > 0 {
+			// A proxy in front of us we don't trust: the address below is the
+			// proxy's, the browser behind it is unknown. Mark it so remoteTrusted
+			// fails closed instead of judging the proxy's network. A client that
+			// reached us directly (Docker's bridge, a LAN device) sends no
+			// X-Forwarded-For and keeps its verdict.
+			grpcReq.Header.Set(untrustedCallerHeader, "1")
 		}
 		grpcReq.Header.Set("X-Forwarded-For", host)
 	}

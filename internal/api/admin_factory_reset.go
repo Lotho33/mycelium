@@ -29,7 +29,8 @@ func factoryResetHandler(w http.ResponseWriter, r *http.Request) {
 	// reset: "irreversible and total" must not leave profiles, history or
 	// invite codes behind while answering success. Nothing else — files,
 	// Redis, settings — is touched until it is all committed.
-	shareIDs := inviteShareIDs() // before the rows go: they are the only copy
+	shareIDs := inviteShareIDs()  // before the rows go: they are the only copy
+	deviceIDs := resetDeviceIDs() // before the rows go: their sessions are retired after the commit
 	tx, err := managers.DB.Begin()
 	if err != nil {
 		http.Error(w, "db error (begin): "+err.Error(), http.StatusInternalServerError)
@@ -86,6 +87,14 @@ func factoryResetHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db error (commit): "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The devices are gone, so the playback sessions and signed /proxy URLs
+	// they were handed must stop working now instead of at their signature's
+	// expiry (ProxyURLTTL): ReleaseDevice retires the sessions and drops the
+	// leases they hold.
+	for _, id := range deviceIDs {
+		managers.PlaybackLeases.ReleaseDevice(id)
+	}
+
 	// Stops an import under way, and drops what it wrote meanwhile.
 	if err := pileus.DeleteAllPlaylists(); err != nil {
 		log.Printf("[admin] factory reset: playlists: %v", err)
@@ -202,6 +211,25 @@ func inviteShareIDs() []string {
 	rows, err := managers.DB.Query(`SELECT share_id FROM pileus_invites WHERE share_id <> ''`)
 	if err != nil {
 		log.Printf("[admin] factory reset: share id degli inviti: %v", err)
+		return nil
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// resetDeviceIDs: the devices about to be deleted, so the reset can retire
+// their playback sessions. Unreadable rows are left out: the reset goes on.
+func resetDeviceIDs() []string {
+	rows, err := managers.DB.Query(`SELECT device_id FROM pileus_devices`)
+	if err != nil {
+		log.Printf("[admin] factory reset: id dei dispositivi: %v", err)
 		return nil
 	}
 	defer rows.Close()
